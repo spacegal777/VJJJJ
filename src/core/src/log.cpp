@@ -1,11 +1,9 @@
 #include "vjjjj/core/assert.hpp"
 #include "vjjjj/core/log.hpp"
-
-#include <windows.h>
+#include "vjjjj/core/platform.hpp"
 
 #include <atomic>
 #include <cstdio>
-#include <share.h>
 #include <cstdlib>
 #include <deque>
 #include <mutex>
@@ -35,11 +33,9 @@ void log_message(LogLevel level, std::string_view message) {
     std::scoped_lock lock(g_log_mutex);
     std::fputs(line.c_str(), stderr);
     std::fflush(stderr);
-    OutputDebugStringA(line.c_str());
+    platform::debugger_output(line.c_str());
     if (g_file) {
-        SYSTEMTIME t;
-        GetLocalTime(&t);
-        std::fprintf(g_file, "%02u:%02u:%02u.%03u %s", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, line.c_str());
+        std::fprintf(g_file, "%s %s", platform::local_time_text().c_str(), line.c_str());
         std::fflush(g_file);
     }
     if (g_history.size() >= kLogHistory) g_history.pop_front();
@@ -51,7 +47,7 @@ void log_message(LogLevel level, std::string_view message) {
 bool set_log_file(const std::filesystem::path& path) {
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
-    std::FILE* f = _wfsopen(path.c_str(), L"wb", _SH_DENYWR); // readable by viewers while open
+    std::FILE* f = platform::open_shared_write(path); // readable by viewers while open
     std::scoped_lock lock(g_log_mutex);
     if (g_file) std::fclose(g_file);
     g_file = f;
@@ -76,8 +72,8 @@ bool try_copy_log(std::vector<LogLine>& out, std::uint64_t& sequence) {
 
 void assert_fail(const char* expr, const char* message, const char* file, int line) {
     log(LogLevel::Error, "assertion failed: {} ({}) at {}:{}", expr, message, file, line);
-    if (IsDebuggerPresent()) {
-        __debugbreak();
+    if (platform::debugger_present()) {
+        platform::debug_break();
     }
     std::abort();
 }

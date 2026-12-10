@@ -11,15 +11,35 @@
       "cacheVariables": {
         "VCPKG_TARGET_TRIPLET": "x64-windows",
         "VJJJJ_BUILD_TESTS": "ON"
-      }
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "macos",
+      "displayName": "Apple clang arm64 (Ninja Multi-Config)",
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/build/macos",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "arm64-osx",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
+        "CMAKE_CONFIGURATION_TYPES": "Debug;RelWithDebInfo",
+        "VJJJJ_BUILD_TESTS": "ON"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
     }
   ],
   "buildPresets": [
-    { "name": "debug",   "configurePreset": "msvc", "configuration": "Debug" },
-    { "name": "release", "configurePreset": "msvc", "configuration": "RelWithDebInfo" }
+    { "name": "debug",         "configurePreset": "msvc",  "configuration": "Debug" },
+    { "name": "release",       "configurePreset": "msvc",  "configuration": "RelWithDebInfo" },
+    { "name": "macos-debug",   "configurePreset": "macos", "configuration": "Debug" },
+    { "name": "macos-release", "configurePreset": "macos", "configuration": "RelWithDebInfo" }
   ],
   "testPresets": [
-    { "name": "debug",   "configurePreset": "msvc", "configuration": "Debug",          "output": { "outputOnFailure": true } },
-    { "name": "release", "configurePreset": "msvc", "configuration": "RelWithDebInfo", "output": { "outputOnFailure": true } }
+    { "name": "debug",         "configurePreset": "msvc",  "configuration": "Debug",          "output": { "outputOnFailure": true } },
+    { "name": "release",       "configurePreset": "msvc",  "configuration": "RelWithDebInfo", "output": { "outputOnFailure": true } },
+    { "name": "macos-debug",   "configurePreset": "macos", "configuration": "Debug",          "output": { "outputOnFailure": true } },
+    { "name": "macos-release", "configurePreset": "macos", "configuration": "RelWithDebInfo", "output": { "outputOnFailure": true } }
   ]
 }

@@ -1,0 +1,60 @@
+# macOS build and tests on a GitHub-hosted Apple Silicon runner (MAC_PORT.md, ADR-049).
+# The owner's Mac cannot install Apple's build tools (macOS 26.1 without Command Line Tools), so
+# builds run here and the owner's Mac runs the resulting app.
+name: macos
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/../vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/../vcpkg-archives
+      VCPKG_DOWNLOADS: ${{ github.workspace }}/../vcpkg-downloads
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          brew install ninja pkg-config autoconf automake autoconf-archive libtool nasm
+          cmake --version
+          clang --version
+          xcodebuild -version
+
+      - name: vcpkg (pinned to the manifest baseline, 2025.08.27)
+        run: |
+          git clone --depth 1 --branch 2025.08.27 https://github.com/microsoft/vcpkg "$VCPKG_ROOT"
+          test "$(git -C "$VCPKG_ROOT" rev-parse HEAD)" = "$(sed -n 's/.*"builtin-baseline": *"\([0-9a-f]*\)".*/\1/p' vcpkg.json)"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE" "$VCPKG_DOWNLOADS"
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-arm64-osx-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-arm64-osx-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-arm64-osx-
+
+      - name: Build and test (Debug)
+        run: scripts/build.sh --config debug
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-debug
+          path: |
+            build/macos/Testing/Temporary/LastTest.log
+            build/macos/vcpkg-manifest-install.log
+            ${{ env.VCPKG_ROOT }}/buildtrees/*/*.log
+          if-no-files-found: ignore

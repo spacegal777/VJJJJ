@@ -5,17 +5,27 @@
   "dependencies": [
     {
       "name": "imgui",
-      "features": [ "dx12-binding", "docking-experimental" ]
+      "features": [
+        "docking-experimental",
+        { "name": "dx12-binding", "platform": "windows" },
+        { "name": "metal-binding", "platform": "osx" },
+        { "name": "osx-binding", "platform": "osx" }
+      ]
     },
     "imgui-node-editor",
     "catch2",
     "nlohmann-json",
-    "directx-dxc",
+    { "name": "directx-dxc", "platform": "windows" },
     "spirv-cross",
     {
       "name": "ffmpeg",
       "default-features": false,
-      "features": [ "avcodec", "avformat", "swscale", "nvcodec" ]
+      "features": [
+        "avcodec",
+        "avformat",
+        "swscale",
+        { "name": "nvcodec", "platform": "windows" }
+      ]
     }
   ]
 }

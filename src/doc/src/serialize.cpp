@@ -1,8 +1,8 @@
 #include "vjjjj/doc/serialize.hpp"
 
-#include <nlohmann/json.hpp>
+#include "vjjjj/core/platform.hpp"
 
-#include <windows.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -116,13 +116,6 @@ void merge_extra(json& obj, const std::string& extra) {
 
 // Migrations: index i upgrades schema i+1 -> i+2. Empty while only schema 1 exists.
 const std::vector<std::function<void(json&)>> kMigrations = {};
-
-std::wstring widen(const std::string& s) {
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    std::wstring w(static_cast<std::size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
-    return w;
-}
 
 
 json node_to_json(const Node& n) {
@@ -622,8 +615,8 @@ std::expected<void, std::string> save_file(const Document& doc, const std::strin
             return std::unexpected("write failed: " + path_utf8(tmp));
         }
     }
-    if (!MoveFileExW(tmp.wstring().c_str(), target.wstring().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        return std::unexpected("cannot replace " + path + " (error " + std::to_string(GetLastError()) + ")");
+    if (auto r = core::platform::replace_file(tmp, target); !r) {
+        return std::unexpected("cannot replace " + path + " (" + r.error() + ")");
     }
     return {};
 }
