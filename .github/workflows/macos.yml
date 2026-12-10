@@ -96,6 +96,36 @@ jobs:
           MTL_DEBUG_LAYER: "1" # Metal API validation for the GPU tests (rhi, engine)
         run: scripts/build.sh --config debug
 
+      # MAC_PORT.md step 5: the app starts, renders the showcase for 15 s with Metal validation and
+      # exits 0 (no loop error, no failed command buffers). The screenshot shows what it drew.
+      - name: Timed app run (showcase, 15 s)
+        env:
+          MTL_DEBUG_LAYER: "1"
+          VJJJJ_WORKSPACE_DIR: ${{ runner.temp }}/vj-ws
+          VJJJJ_THEME_DIR: ${{ runner.temp }}/vj-themes
+          VJJJJ_PRESET_DIR: ${{ runner.temp }}/vj-presets
+        run: |
+          mkdir -p "$VJJJJ_WORKSPACE_DIR" "$VJJJJ_THEME_DIR" "$VJJJJ_PRESET_DIR" app-run
+          (sleep 10; screencapture -x app-run/screen.png || true) &
+          set +e
+          build/macos/bin/Debug/vjjjj_dev examples/showcase.vjjjj --play --no-audio --no-midi \
+            --run-seconds 15 --stats-out app-run/stats.json > app-run/stdout.txt 2> app-run/stderr.txt
+          code=$?
+          wait
+          cp "$HOME/Library/Application Support/VJJJJ/vjjjj.log" app-run/ 2>/dev/null
+          cat app-run/stats.json
+          tail -n 40 app-run/stderr.txt
+          echo "exit code $code"
+          exit $code
+
+      - name: Upload app run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-run
+          path: app-run
+          if-no-files-found: ignore
+
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4

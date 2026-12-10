@@ -134,8 +134,7 @@ void Gui::game_panel(app::App& app, realtime::FrameContext& ctx) {
         const float aspect = static_cast<float>(app.doc().settings.width) / static_cast<float>(app.doc().settings.height);
         const float field_aspect = game::kFieldW / game::kFieldH;
         const float u = std::clamp(field_aspect / aspect, 0.0f, 1.0f);
-        const D3D12_GPU_DESCRIPTOR_HANDLE h = image_for(app, ctx, &app.runtime().output(), 1);
-        dl->AddImage(static_cast<ImTextureID>(h.ptr), o, o2, ImVec2(0.5f - u * 0.5f, 0), ImVec2(0.5f + u * 0.5f, 1));
+        dl->AddImage(image_for(app, ctx, &app.runtime().output(), 1), o, o2, ImVec2(0.5f - u * 0.5f, 0), ImVec2(0.5f + u * 0.5f, 1));
     }
     dl->AddRectFilled(o, o2, game_bg_program_ ? theme::with_alpha(pal.game_bg, 0.72f) : pal.game_bg);
 
@@ -185,7 +184,7 @@ void Gui::game_panel(app::App& app, realtime::FrameContext& ctx) {
                 const float ang = a + 3.14159265f * (1.25f + 0.5f * static_cast<float>(i));
                 q[i] = ImVec2(c.x + std::cos(ang) * half * 1.41421f, c.y + std::sin(ang) * half * 1.41421f);
             }
-            dl->AddImageQuad(static_cast<ImTextureID>(img.gpu.ptr), q[0], q[1], q[2], q[3], ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1),
+            dl->AddImageQuad(img.id, q[0], q[1], q[2], q[3], ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1),
                              ImVec2(0, 1), tint);
         } else {
             dl->AddRectFilled(ImVec2(c.x - half * 0.5f, c.y - half * 0.5f), ImVec2(c.x + half * 0.5f, c.y + half * 0.5f), pal.game_frame);

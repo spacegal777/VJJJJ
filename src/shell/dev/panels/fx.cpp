@@ -5,7 +5,6 @@
 
 #include <cstdlib>
 #include <fstream>
-#include <shlobj.h>
 #include <sstream>
 
 namespace vjjjj::shell {
@@ -20,13 +19,10 @@ bool contains_ci(const std::string& hay, const std::string& needle) {
     return it != hay.end();
 }
 
-std::filesystem::path env_dir(const wchar_t* var) {
-    wchar_t* v = nullptr;
-    std::size_t len = 0;
-    std::filesystem::path p;
-    if (_wdupenv_s(&v, &len, var) == 0 && v) p = v;
-    std::free(v);
-    return p;
+// VJJJJ_WORKSPACE_DIR (automated runs) or the per-user data folder.
+std::filesystem::path prefs_dir() {
+    std::filesystem::path base = core::platform::env_path("VJJJJ_WORKSPACE_DIR");
+    return base.empty() ? core::platform::user_data_dir() : base;
 }
 
 std::string read_all(const std::filesystem::path& p) {
@@ -299,11 +295,7 @@ void Gui::note_recent(const std::string& type) {
 }
 
 void Gui::load_fx_prefs() {
-    std::filesystem::path base = env_dir(L"VJJJJ_WORKSPACE_DIR");
-    if (base.empty()) {
-        base = env_dir(L"LOCALAPPDATA");
-        if (!base.empty()) base = base / L"VJJJJ";
-    }
+    const std::filesystem::path base = prefs_dir();
     fx_prefs_path_ = base.empty() ? std::filesystem::path() : base / L"fx_prefs.txt";
     if (!fx_prefs_path_.empty()) {
         std::istringstream in(read_all(fx_prefs_path_));
@@ -313,12 +305,11 @@ void Gui::load_fx_prefs() {
             if (line.rfind("recent=", 0) == 0) fx_recent_.push_back(line.substr(7));
         }
     }
-    // chain presets: Documents\VJJJJ\FX Presets (VJJJJ_PRESET_DIR overrides, for tests)
-    fx_preset_dir_ = env_dir(L"VJJJJ_PRESET_DIR");
+    // chain presets: Documents/VJJJJ/FX Presets (VJJJJ_PRESET_DIR overrides, for tests)
+    fx_preset_dir_ = core::platform::env_path("VJJJJ_PRESET_DIR");
     if (fx_preset_dir_.empty()) {
-        PWSTR docs = nullptr;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs))) fx_preset_dir_ = std::filesystem::path(docs) / L"VJJJJ" / L"FX Presets";
-        CoTaskMemFree(docs);
+        const std::filesystem::path docs = core::platform::documents_dir();
+        if (!docs.empty()) fx_preset_dir_ = docs / L"FX Presets";
     }
     fx_presets_.clear();
     std::error_code ec;
@@ -334,11 +325,7 @@ void Gui::load_fx_prefs() {
 }
 
 void Gui::load_language() {
-    std::filesystem::path base = env_dir(L"VJJJJ_WORKSPACE_DIR");
-    if (base.empty()) {
-        base = env_dir(L"LOCALAPPDATA");
-        if (!base.empty()) base = base / L"VJJJJ";
-    }
+    const std::filesystem::path base = prefs_dir();
     ui_prefs_path_ = base.empty() ? std::filesystem::path() : base / L"ui_prefs.txt";
     if (ui_prefs_path_.empty()) return;
     std::istringstream in(read_all(ui_prefs_path_));

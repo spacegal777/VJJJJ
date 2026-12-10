@@ -1,5 +1,7 @@
 #include "shell_services.hpp"
 
+#include <windows.h>
+
 #include "vjjjj/core/log.hpp"
 
 #include <cstdio>
@@ -28,7 +30,7 @@ void run_dialog(ShellServices& s) {
     std::string result;
 
     if (r.kind == ShellServices::Dialog::OpenExternal) {
-        ShellExecuteW(s.hwnd, L"open", r.initial.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        ShellExecuteW(static_cast<HWND>(s.hwnd), L"open", r.initial.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     } else {
         ComPtr<IFileDialog> dlg;
         const bool open = r.kind == ShellServices::Dialog::OpenFile || r.kind == ShellServices::Dialog::OpenFiles;
@@ -45,7 +47,7 @@ void run_dialog(ShellServices& s) {
                 dlg->SetOptions(opts | FOS_ALLOWMULTISELECT);
             }
             ComPtr<IFileOpenDialog> multi;
-            if (r.kind == ShellServices::Dialog::OpenFiles && SUCCEEDED(dlg.As(&multi)) && SUCCEEDED(dlg->Show(s.hwnd))) {
+            if (r.kind == ShellServices::Dialog::OpenFiles && SUCCEEDED(dlg.As(&multi)) && SUCCEEDED(dlg->Show(static_cast<HWND>(s.hwnd)))) {
                 ComPtr<IShellItemArray> items;
                 DWORD count = 0;
                 if (SUCCEEDED(multi->GetResults(&items)) && SUCCEEDED(items->GetCount(&count))) {
@@ -59,7 +61,7 @@ void run_dialog(ShellServices& s) {
                         }
                     }
                 }
-            } else if (r.kind != ShellServices::Dialog::OpenFiles && SUCCEEDED(dlg->Show(s.hwnd))) {
+            } else if (r.kind != ShellServices::Dialog::OpenFiles && SUCCEEDED(dlg->Show(static_cast<HWND>(s.hwnd)))) {
                 ComPtr<IShellItem> item;
                 PWSTR path = nullptr;
                 if (SUCCEEDED(dlg->GetResult(&item)) && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
@@ -88,7 +90,7 @@ std::vector<MonitorInfo> list_monitors() {
             mi.cbSize = sizeof(mi);
             if (!GetMonitorInfoW(m, &mi)) return TRUE;
             MonitorInfo info;
-            info.rect = mi.rcMonitor;
+            info.rect = {mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom};
             info.primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
             info.name = narrow(mi.szDevice);
             DEVMODEW dm{};
@@ -125,7 +127,7 @@ void ShellServices::flush_writes() {
             std::wstring from = w.path;
             from.push_back(L'\0'); // double-NUL terminated list
             SHFILEOPSTRUCTW op{};
-            op.hwnd = hwnd;
+            op.hwnd = static_cast<HWND>(hwnd);
             op.wFunc = FO_DELETE;
             op.pFrom = from.c_str();
             op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;

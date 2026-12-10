@@ -17,32 +17,42 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-struct ImGui_ImplDX12_InitInfo;
 namespace ax::NodeEditor {
 struct EditorContext;
 }
 
 namespace vjjjj::shell {
 
+struct GuiGfx; // graphics backend state: gui_gfx_d3d12.cpp / gui_gfx_metal.mm
+
 // Development GUI (Dear ImGui + imgui-node-editor) drawn over the output on the render thread.
 // Every edit goes through app.session().submit(command); the GUI never mutates the Document.
 class Gui final : public app::Overlay {
 public:
     Gui(InputQueue& input, ShellServices& services, bool vsync, bool gui_visible = true);
+    ~Gui() override;
 
     bool on_start(app::App& app, const realtime::RendererInit& init) override;
     void draw(app::App& app, realtime::FrameContext& ctx) override;
     void on_stop() override;
 
 private:
-    static constexpr std::uint32_t kSrvCapacity = 64;
-    static void srv_alloc(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu);
-    static void srv_free(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE gpu);
+    // Graphics backend (gui_gfx_d3d12.cpp / gui_gfx_metal.mm): ImGui renderer, texture ids, uploads.
+    bool gfx_start(app::App& app, const realtime::RendererInit& init); // after the ImGui context and fonts exist
+    void gfx_stop();
+    void gfx_new_frame(realtime::FrameContext& ctx);
+    void gfx_render(realtime::FrameContext& ctx);
+    void rebuild_font_texture(); // calls build_fonts(); the GPU is idle
+    ImTextureID texture_id(app::App& app, const engine::Texture& t); // a lasting id for a GUI-owned texture
+    // Copies tightly packed RGBA8 pixels into `dst` at (x, y); dst is left ready for sampling.
+    bool upload_rgba(app::App& app, realtime::FrameContext& ctx, engine::Texture& dst, std::uint32_t x, std::uint32_t y,
+                     std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
 
     void drain_input();
     void shortcuts(app::App& app);
@@ -97,18 +107,17 @@ private:
     void load_fx_prefs();
     void save_fx_prefs();
     // Logo, loading screen and About (panels/splash.cpp)
-    // An RCDATA PNG of the executable (logo, game boss), decoded with WIC on the main thread and
-    // copied to a GPU texture on the first frame.
+    // A PNG built into the executable (logo, game boss), decoded on the main thread
+    // (load_embedded_png in shell_platform_*.cpp) and copied to a GPU texture on the first frame.
     struct EmbeddedImage {
         std::vector<std::uint8_t> rgba;
         std::uint32_t w = 0, h = 0;
         engine::Texture tex;
-        D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
-        D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
+        ImTextureID id{};
         bool ready = false; // uploaded and usable as an ImGui image
     };
-    static void load_embedded(const wchar_t* name, EmbeddedImage& img);                   // constructor
-    void create_embedded(app::App& app, ImGui_ImplDX12_InitInfo* info, EmbeddedImage& img, const wchar_t* debug_name); // on_start
+    static void load_embedded(const char* name, EmbeddedImage& img);                      // constructor
+    void create_embedded(app::App& app, EmbeddedImage& img, const wchar_t* debug_name);   // on_start
     void upload_embedded(app::App& app, realtime::FrameContext& ctx, EmbeddedImage& img); // first frame
     void splash(app::App& app);                                          // loading screen over the GUI
     void about_popup();
@@ -287,20 +296,16 @@ private:
     std::vector<graph::ParamDef> params_for(app::App& app, const doc::Node& n);
     bool param_widget(app::App& app, const doc::Node& n, const graph::ParamDef& def);
     void param_context_menu(app::App& app, const doc::Node& n, const graph::ParamDef& def);
-    D3D12_GPU_DESCRIPTOR_HANDLE image_for(app::App& app, realtime::FrameContext& ctx, const engine::Texture* t, int slot);
+    // ImGui id for an engine texture shown this frame (slot: 0 preview, 1 output, 2.. layer previews).
+    ImTextureID image_for(app::App& app, realtime::FrameContext& ctx, const engine::Texture* t, int slot);
 
     InputQueue& input_;
     ShellServices& services_;
     bool vsync_;
     bool imgui_ready_ = false;
     rhi::Device* device_ = nullptr;
-    rhi::ComPtr<ID3D12DescriptorHeap> srv_heap_;
-    std::uint32_t srv_stride_ = 0;
-    std::uint32_t srv_free_list_[kSrvCapacity] = {};
-    std::uint32_t srv_free_count_ = 0;
+    std::unique_ptr<GuiGfx> gfx_;
     static constexpr int kImageSlots = 10; // 0 preview, 1 output, 2.. layer previews
-    D3D12_CPU_DESCRIPTOR_HANDLE image_cpu_[kImageSlots]{};
-    D3D12_GPU_DESCRIPTOR_HANDLE image_gpu_[kImageSlots]{};
     ax::NodeEditor::EditorContext* editor_ = nullptr;
 
     bool gui_visible_ = true;
@@ -338,8 +343,7 @@ private:
     std::unordered_map<std::string, Thumb> thumbs_; // by resolved media path
     std::vector<media::ThumbnailCache::Result> thumb_results_;
     engine::Texture thumb_atlas_;
-    D3D12_CPU_DESCRIPTOR_HANDLE thumb_cpu_{};
-    D3D12_GPU_DESCRIPTOR_HANDLE thumb_gpu_{};
+    ImTextureID thumb_id_{};
     int thumb_next_ = 0;
     struct BinCell {
         doc::ObjectId bin;

@@ -299,6 +299,7 @@ constexpr auto kJapanese = std::to_array<Entry>({
     {"Font changes apply when you pick a font or release the size slider.", "フォントの変更は、フォントを選ぶかサイズのスライダーを離したときに反映されます。"},
     {"In this pack", "このパック内"},
     {"Windows fonts", "Windows のフォント"},
+    {"Mac fonts", "Mac のフォント"},
     {"Put .ttf / .otf files in the pack folder to use your own fonts", "自分のフォントを使うには .ttf / .otf ファイルをパックのフォルダーに入れてください"},
     {"Japanese characters come from this font, merged into the UI font", "日本語の文字はこのフォントから取り、UI フォントに合成します"},
     {"Size and shape", "サイズと形"},

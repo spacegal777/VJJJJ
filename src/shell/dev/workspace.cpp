@@ -1,5 +1,5 @@
 // Workspaces (WORKSPACE_SYSTEM.md): one dockspace under the global bar, presets built in code,
-// layouts kept per user in %LOCALAPPDATA%\VJJJJ\workspaces. Switching only changes GUI layout;
+// layouts kept per user in <user data>/workspaces. Switching only changes GUI layout;
 // the graph, decks and outputs keep running.
 #include "gui_common.hpp"
 
@@ -16,16 +16,12 @@ constexpr int kLayoutVersion = 4; // bump when a preset gains or loses panels or
 constexpr ImGuiID kDockId = 0x564A4A44; // "VJJD": fixed so saved layouts find the dockspace
 
 std::filesystem::path workspace_dir() {
-    wchar_t* base = nullptr;
-    std::size_t len = 0;
-    std::filesystem::path dir;
     // VJJJJ_WORKSPACE_DIR overrides the location (automated GUI tests must not touch user layouts).
-    if (_wdupenv_s(&base, &len, L"VJJJJ_WORKSPACE_DIR") == 0 && base) {
-        dir = base;
-    } else if (std::free(base), base = nullptr; _wdupenv_s(&base, &len, L"LOCALAPPDATA") == 0 && base) {
-        dir = std::filesystem::path(base) / L"VJJJJ" / L"workspaces";
+    std::filesystem::path dir = core::platform::env_path("VJJJJ_WORKSPACE_DIR");
+    if (dir.empty()) {
+        const std::filesystem::path base = core::platform::user_data_dir();
+        if (!base.empty()) dir = base / L"workspaces";
     }
-    std::free(base);
     return dir;
 }
 

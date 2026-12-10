@@ -98,7 +98,7 @@ TEST_CASE("Every label the GUI passes to tr() has a Japanese entry or is kept En
         "%.0f fps  %.2f ms", "%.1f BPM", "%d:%05.2f", "%s", "%s  %dx%d %s %.2f fps  %.1f / %.1f s  decoded %llu skipped %llu", "%s  %s",
         "%s  %ux%u  vsync %s", "%s  (%zu)", "%s -> %s", "%s = %.3f", "%s%s", "%zu", "(%s)", "1080p", "4K", "720p", "> %s", "A", "B",
         "BPM", "BPM %.1f  beat %.2f", "OSC", "OSC %s", "OSC UDP %u %s  messages %u", "S", "add_mod", "add_node", "add_search", "comp",
-        "interval p50 %.2f p99 %.2f max %.2f ms  (refresh %.2f)", "missed refreshes %llu  slow frames %llu  D3D12 errors %u", "out >",
+        "interval p50 %.2f p99 %.2f max %.2f ms  (refresh %.2f)", "missed refreshes %llu  slow frames %llu  GPU errors %u", "out >",
         "paste_menu", "render CPU %.2f ms  GPU %.2f ms  passes %u", "save_preset", "v", "written %llu  dropped %llu", "x", "x2",
         "~ %.3f"};
     std::set<std::string> keys;

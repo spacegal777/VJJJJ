@@ -1,9 +1,7 @@
 // The owner's logo: loading screen at start-up, menu bar button and About box.
-// The logo PNG is embedded in the executable (vjjjj.rc, resource "LOGO") and decoded with WIC
-// (part of Windows) on the main thread; the GUI copies it to a GPU texture on its first frame.
+// The logo PNG is built into the executable (Windows: vjjjj.rc resource "LOGO"; macOS: a generated
+// byte array) and decoded on the main thread; the GUI copies it to a GPU texture on its first frame.
 #include "../gui_common.hpp"
-
-#include <wincodec.h>
 
 #ifndef VJJJJ_VERSION
 #define VJJJJ_VERSION "dev"
@@ -17,81 +15,27 @@ constexpr double kSplashMax = 15.0; // never longer, even if shaders are still b
 constexpr double kSplashFade = 0.45;
 } // namespace
 
-void Gui::load_embedded(const wchar_t* name, EmbeddedImage& img) {
-    HRSRC res = FindResourceW(nullptr, name, RT_RCDATA);
-    HGLOBAL mem = res ? LoadResource(nullptr, res) : nullptr;
-    const void* data = mem ? LockResource(mem) : nullptr;
-    const DWORD size = res ? SizeofResource(nullptr, res) : 0;
-    if (!data || size == 0) {
-        VJ_LOG_WARN("image resource missing");
-        return;
-    }
-    rhi::ComPtr<IWICImagingFactory> wic;
-    rhi::ComPtr<IWICStream> stream;
-    rhi::ComPtr<IWICBitmapDecoder> decoder;
-    rhi::ComPtr<IWICBitmapFrameDecode> frame;
-    rhi::ComPtr<IWICFormatConverter> conv;
-    UINT w = 0, h = 0;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) ||
-        FAILED(wic->CreateStream(&stream)) ||
-        FAILED(stream->InitializeFromMemory(static_cast<BYTE*>(const_cast<void*>(data)), size)) ||
-        FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) ||
-        FAILED(decoder->GetFrame(0, &frame)) || FAILED(wic->CreateFormatConverter(&conv)) ||
-        FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0.0,
-                                WICBitmapPaletteTypeCustom)) ||
-        FAILED(conv->GetSize(&w, &h)) || w == 0 || h == 0) {
-        VJ_LOG_WARN("image resource could not be decoded");
-        return;
-    }
-    img.rgba.resize(static_cast<std::size_t>(w) * h * 4);
-    if (FAILED(conv->CopyPixels(nullptr, w * 4, static_cast<UINT>(img.rgba.size()), img.rgba.data()))) {
+void Gui::load_embedded(const char* name, EmbeddedImage& img) {
+    if (!load_embedded_png(name, img.rgba, img.w, img.h)) {
+        VJ_LOG_WARN("image resource {} missing or not decodable", name);
         img.rgba.clear();
-        return;
+        img.w = img.h = 0;
     }
-    img.w = w;
-    img.h = h;
 }
 
-void Gui::create_embedded(app::App& app, ImGui_ImplDX12_InitInfo* info, EmbeddedImage& img, const wchar_t* debug_name) {
+void Gui::create_embedded(app::App& app, EmbeddedImage& img, const wchar_t* debug_name) {
     if (img.w == 0) return;
-    img.tex = app.gpu().create_sampled(img.w, img.h, DXGI_FORMAT_R8G8B8A8_UNORM, debug_name);
-    srv_alloc(info, &img.cpu, &img.gpu);
-    if (img.tex.valid() && img.cpu.ptr)
-        device_->d3d()->CopyDescriptorsSimple(1, img.cpu, app.gpu().srv(img.tex), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    else
-        img.tex = {};
+    img.tex = app.gpu().create_sampled(img.w, img.h, engine::kRgba8Format, debug_name);
+    img.id = img.tex.valid() ? texture_id(app, img.tex) : ImTextureID{};
+    if (!img.id) img.tex = engine::Texture();
 }
 
 void Gui::upload_embedded(app::App& app, realtime::FrameContext& ctx, EmbeddedImage& img) {
     if (img.ready || img.rgba.empty() || !img.tex.valid()) return;
-    const std::uint32_t pitch = (img.w * 4 + 255) & ~255u;
-    D3D12_HEAP_PROPERTIES hp{.Type = D3D12_HEAP_TYPE_UPLOAD};
-    D3D12_RESOURCE_DESC bd{};
-    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    bd.Width = static_cast<UINT64>(pitch) * img.h;
-    bd.Height = bd.DepthOrArraySize = bd.MipLevels = 1;
-    bd.SampleDesc.Count = 1;
-    bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-    rhi::ComPtr<ID3D12Resource> upload;
-    if (FAILED(device_->d3d()->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                                                       IID_PPV_ARGS(&upload)))) {
+    if (!upload_rgba(app, ctx, img.tex, 0, 0, img.w, img.h, img.rgba.data())) {
         img.rgba.clear();
         return;
     }
-    void* p = nullptr;
-    upload->Map(0, nullptr, &p);
-    for (std::uint32_t y = 0; y < img.h; ++y)
-        std::memcpy(static_cast<std::uint8_t*>(p) + y * pitch, img.rgba.data() + static_cast<std::size_t>(y) * img.w * 4, img.w * 4);
-    upload->Unmap(0, nullptr);
-    app.gpu().transition(ctx.cmd, img.tex, D3D12_RESOURCE_STATE_COPY_DEST);
-    D3D12_TEXTURE_COPY_LOCATION dst{.pResource = img.tex.res.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-    dst.SubresourceIndex = 0;
-    D3D12_TEXTURE_COPY_LOCATION src{.pResource = upload.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
-    src.PlacedFootprint.Offset = 0;
-    src.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, img.w, img.h, 1, pitch};
-    ctx.cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-    app.gpu().transition(ctx.cmd, img.tex, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    device_->defer_release(upload);
     img.rgba.clear();
     img.rgba.shrink_to_fit();
     img.ready = true;
@@ -132,7 +76,7 @@ void Gui::splash(app::App& app) {
     if (logo_.ready) {
         const float grow = 0.94f + 0.06f * in; // a small settle as it appears
         const float s = side * grow;
-        dl->AddImage(static_cast<ImTextureID>(logo_.gpu.ptr), ImVec2(c.x - s * 0.5f, c.y - s * 0.5f), ImVec2(c.x + s * 0.5f, c.y + s * 0.5f),
+        dl->AddImage(logo_.id, ImVec2(c.x - s * 0.5f, c.y - s * 0.5f), ImVec2(c.x + s * 0.5f, c.y + s * 0.5f),
                      ImVec2(0, 0), ImVec2(1, 1), ImGui::GetColorU32(ImVec4(1, 1, 1, a)));
     }
     ImFont* font = ImGui::GetFont();
@@ -161,7 +105,7 @@ bool Gui::logo_button(float size) {
     if (!logo_.ready) return false;
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, 0));
-    const bool clicked = ImGui::ImageButton("##logo", static_cast<ImTextureID>(logo_.gpu.ptr), ImVec2(size, size));
+    const bool clicked = ImGui::ImageButton("##logo", logo_.id, ImVec2(size, size));
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("About VJJJJ"));
@@ -178,7 +122,7 @@ void Gui::about_popup() {
     const float side = 220.0f;
     if (logo_.ready) {
         ImGui::SetCursorPosX((ImGui::GetWindowWidth() - side) * 0.5f);
-        ImGui::Image(static_cast<ImTextureID>(logo_.gpu.ptr), ImVec2(side, side));
+        ImGui::Image(logo_.id, ImVec2(side, side));
     }
     const char* title = "VJJJJ  " VJJJJ_VERSION;
     ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::CalcTextSize(title).x) * 0.5f);

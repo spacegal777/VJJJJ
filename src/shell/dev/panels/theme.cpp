@@ -1,5 +1,5 @@
 // Theme panel and theme packs (ADR-037, docs/superpowers/specs/2026-11-24-theme-packs-design.md).
-// Packs live in %LOCALAPPDATA%\VJJJJ\themes\<name>\theme.json (VJJJJ_THEME_DIR overrides). Reads
+// Packs live in <user data>/themes/<name>/theme.json (VJJJJ_THEME_DIR overrides). Reads
 // happen only on explicit actions (start-up, switch, reload); writes go through the window thread.
 #include "../gui_common.hpp"
 
@@ -11,15 +11,6 @@ namespace vjjjj::shell {
 
 namespace {
 
-std::filesystem::path env_path(const wchar_t* var) {
-    wchar_t* v = nullptr;
-    std::size_t len = 0;
-    std::filesystem::path p;
-    if (_wdupenv_s(&v, &len, var) == 0 && v) p = v;
-    std::free(v);
-    return p;
-}
-
 bool slurp(const std::filesystem::path& p, std::string& out) {
     std::ifstream f(p, std::ios::binary);
     if (!f) return false;
@@ -27,12 +18,6 @@ bool slurp(const std::filesystem::path& p, std::string& out) {
     ss << f.rdbuf();
     out = ss.str();
     return true;
-}
-
-std::filesystem::path windows_fonts_dir() {
-    wchar_t dir[MAX_PATH] = {};
-    const UINT n = GetWindowsDirectoryW(dir, MAX_PATH);
-    return n ? std::filesystem::path(dir) / L"Fonts" : std::filesystem::path(L"C:\\Windows\\Fonts");
 }
 
 bool contains_text(const char* hay, const std::string& needle) {
@@ -68,10 +53,10 @@ void Gui::theme_message(std::string text, bool error) {
 bool Gui::theme_dirty() const { return theme_changed_; }
 
 void Gui::load_theme_state() {
-    theme_root_ = env_path(L"VJJJJ_THEME_DIR");
+    theme_root_ = core::platform::env_path("VJJJJ_THEME_DIR");
     if (theme_root_.empty()) {
-        const std::filesystem::path base = env_path(L"LOCALAPPDATA");
-        if (!base.empty()) theme_root_ = base / L"VJJJJ" / L"themes";
+        const std::filesystem::path base = core::platform::user_data_dir();
+        if (!base.empty()) theme_root_ = base / L"themes";
     }
     packs_ = theme::list_packs(theme_root_);
     std::string active = "Default";
@@ -154,7 +139,7 @@ void Gui::build_fonts() {
     io.Fonts->Clear();
     const theme::Theme& t = theme::current();
     const float px = std::round(t.font_size * t.scale);
-    const std::filesystem::path dir = pack_dir(pack_), win = windows_fonts_dir();
+    const std::filesystem::path dir = pack_dir(pack_), win = system_fonts_dir();
     font_status_.clear();
     bool have_ui = false;
     if (!t.ui_font.empty()) {
@@ -180,12 +165,12 @@ void Gui::build_fonts() {
             const std::filesystem::path p = theme::resolve_font(t.jp_font, dir, win);
             if (p.empty() || theme::font_file_kind(p) == theme::FontKind::None) {
                 if (!font_status_.empty()) font_status_ += "\n";
-                font_status_ += std::format("Japanese font \"{}\" not usable; using Yu Gothic", t.jp_font);
+                font_status_ += std::format("Japanese font \"{}\" not usable; using the system Japanese font", t.jp_font);
             } else {
                 candidates.push_back(p);
             }
         }
-        for (const wchar_t* f : {L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc"}) candidates.push_back(win / f);
+        for (const std::filesystem::path& f : japanese_font_files()) candidates.push_back(f);
         for (const std::filesystem::path& p : candidates) {
             if (theme::font_file_kind(p) == theme::FontKind::None) continue;
             ImFontConfig m;
@@ -217,9 +202,7 @@ void Gui::apply_font_request() {
     // The old font texture may still be used by frames in flight: drain once (a font change is a
     // rare, explicit action; colour and size edits never come here).
     device_->wait_idle();
-    ImGui_ImplDX12_InvalidateDeviceObjects();
-    build_fonts();
-    ImGui_ImplDX12_CreateDeviceObjects();
+    rebuild_font_texture(); // build_fonts() between the backend's release and re-create
 }
 
 void Gui::theme_panel() {
@@ -420,7 +403,7 @@ void Gui::theme_panel() {
             if (ImGui::BeginCombo(label, value.empty() ? none : value.c_str(), ImGuiComboFlags_HeightLarge)) {
                 if (windows_fonts_.empty()) { // read once, when a list is first opened
                     std::error_code ec;
-                    for (const auto& e : std::filesystem::directory_iterator(windows_fonts_dir(), ec))
+                    for (const auto& e : std::filesystem::directory_iterator(system_fonts_dir(), ec))
                         if (font_name(e.path())) windows_fonts_.push_back(theme::utf8(e.path().filename()));
                     std::sort(windows_fonts_.begin(), windows_fonts_.end());
                 }
@@ -440,7 +423,7 @@ void Gui::theme_panel() {
                         value = f;
                         font_request_ = theme_changed_ = true;
                     }
-                ImGui::SeparatorText(tr("Windows fonts"));
+                ImGui::SeparatorText(tr(kSystemFontsLabel));
                 for (const std::string& f : windows_fonts_)
                     if (ImGui::Selectable(f.c_str(), value == f)) {
                         value = f;

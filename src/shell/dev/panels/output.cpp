@@ -18,8 +18,7 @@ void Gui::preview(app::App& app, realtime::FrameContext& ctx) {
     const float aspect = static_cast<float>(app.doc().settings.width) / static_cast<float>(app.doc().settings.height);
     ImVec2 size(avail.x, avail.x / aspect);
     if (size.y > avail.y) size = ImVec2(avail.y * aspect, avail.y);
-    const D3D12_GPU_DESCRIPTOR_HANDLE h = image_for(app, ctx, t, 0);
-    ImGui::Image(static_cast<ImTextureID>(h.ptr), size);
+    ImGui::Image(image_for(app, ctx, t, 0), size);
     ImGui::End();
 }
 
@@ -34,8 +33,7 @@ void Gui::program(app::App& app, realtime::FrameContext& ctx) {
     ImVec2 size(avail.x, avail.x / aspect);
     if (size.y > avail.y) size = ImVec2(avail.y * aspect, avail.y);
     ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + (avail.x - size.x) * 0.5f, ImGui::GetCursorPosY() + (avail.y - size.y) * 0.5f));
-    const D3D12_GPU_DESCRIPTOR_HANDLE h = image_for(app, ctx, &app.runtime().output(), 1);
-    ImGui::Image(static_cast<ImTextureID>(h.ptr), size);
+    ImGui::Image(image_for(app, ctx, &app.runtime().output(), 1), size);
     // pointer modulators read the mouse over this picture (ADR-046)
     program_hovered_ = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     program_min_ = ImGui::GetItemRectMin();
@@ -66,7 +64,7 @@ void Gui::monitor(app::App& app, realtime::FrameContext& ctx) {
         ImGui::Text(tr("%s  %ux%u  vsync %s"), device_->adapter_name().c_str(), ctx.width, ctx.height, vsync_ ? "on" : "off");
         ImGui::Text(tr("interval p50 %.2f p99 %.2f max %.2f ms  (refresh %.2f)"), recent_.p50, recent_.p99, recent_.max, st.refresh_period_ms());
         ImGui::Text(tr("render CPU %.2f ms  GPU %.2f ms  passes %u"), st.last().cpu_ms, st.last().gpu_ms, app.gpu().passes_this_frame());
-        ImGui::Text(tr("missed refreshes %llu  slow frames %llu  D3D12 errors %u"), static_cast<unsigned long long>(st.missed_refreshes()),
+        ImGui::Text(tr("missed refreshes %llu  slow frames %llu  GPU errors %u"), static_cast<unsigned long long>(st.missed_refreshes()),
                     static_cast<unsigned long long>(st.slow_intervals()), device_->validation_errors());
         const auto& hist = st.interval_history();
         ImGui::PlotLines("##iv", hist.data(), static_cast<int>(hist.size()), static_cast<int>(st.history_offset()), nullptr, 0.0f,

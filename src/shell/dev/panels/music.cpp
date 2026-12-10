@@ -162,7 +162,7 @@ void Gui::music_record(app::App& app, ImVec2 c, float r) {
     // Label: the cover art turning with the record, or a plain label with a stripe.
     const float lr = r * 0.34f;
     if (music_cover_ && cover_.ready) {
-        textured_disc(dl, static_cast<ImTextureID>(cover_.gpu.ptr), c, lr, music_angle_, IM_COL32_WHITE);
+        textured_disc(dl, cover_.id, c, lr, music_angle_, IM_COL32_WHITE);
     } else {
         dl->AddCircleFilled(c, lr, pal.music_label, 64);
         dl->PathArcTo(c, lr * 0.72f, music_angle_ - 0.5f, music_angle_ + 0.5f, 20);

@@ -163,7 +163,7 @@ void Gui::maze_panel(app::App& app, realtime::FrameContext& ctx) {
     std::array<float, kMaxColumns> zbuf{};
     const float plane = std::tan(kFov * 0.5f);
     const float colw = vw / static_cast<float>(columns);
-    const D3D12_GPU_DESCRIPTOR_HANDLE prog = image_for(app, ctx, &app.runtime().output(), 1);
+    const ImTextureID prog = image_for(app, ctx, &app.runtime().output(), 1);
     const bool open = maze_.exit_open();
     for (int x = 0; x < columns; ++x) {
         const float cam = (2.0f * (static_cast<float>(x) + 0.5f) / static_cast<float>(columns) - 1.0f);
@@ -188,7 +188,7 @@ void Gui::maze_panel(app::App& app, realtime::FrameContext& ctx) {
         ImU32 tint = h.tile == game::Tile::Accent ? pal.maze_accent : pal.maze_wall;
         if (h.tile == game::Tile::Exit) tint = open ? scale_rgb(pal.maze_exit, 0.7f + 0.6f * pulse) : scale_rgb(pal.maze_exit, 0.25f);
         if (maze_program_walls_ && h.tile != game::Tile::Exit) {
-            dl->AddImage(static_cast<ImTextureID>(prog.ptr), ImVec2(x0, top), ImVec2(x1, bottom), ImVec2(h.u, v0), ImVec2(h.u + 1.0f / 64.0f, v1),
+            dl->AddImage(prog, ImVec2(x0, top), ImVec2(x1, bottom), ImVec2(h.u, v0), ImVec2(h.u + 1.0f / 64.0f, v1),
                          scale_rgb(tint, shade));
             // a faint panel colour and frame lines keep the walls readable where the program is black
             const float edge = std::min(h.u, 1.0f - h.u);

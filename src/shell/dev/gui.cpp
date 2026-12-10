@@ -5,42 +5,13 @@ namespace vjjjj::shell {
 
 Gui::Gui(InputQueue& input, ShellServices& services, bool vsync, bool gui_visible)
     : input_(input), services_(services), vsync_(vsync), gui_visible_(gui_visible) {
-    load_embedded(L"LOGO", logo_); // main thread (COM is initialised there); uploaded on the first frame
-    load_embedded(L"BOSS", boss_);
+    load_embedded("LOGO", logo_); // main thread (COM is initialised there); uploaded on the first frame
+    load_embedded("BOSS", boss_);
     cover_.w = cover_.h = 256; // AudioFile cover size; pixels arrive per track
-}
-
-void Gui::srv_alloc(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu) {
-    auto* self = static_cast<Gui*>(info->UserData);
-    if (self->srv_free_count_ == 0) {
-        *cpu = {};
-        *gpu = {};
-        return;
-    }
-    const std::uint32_t index = self->srv_free_list_[--self->srv_free_count_];
-    *cpu = self->srv_heap_->GetCPUDescriptorHandleForHeapStart();
-    cpu->ptr += static_cast<SIZE_T>(index) * self->srv_stride_;
-    *gpu = self->srv_heap_->GetGPUDescriptorHandleForHeapStart();
-    gpu->ptr += static_cast<UINT64>(index) * self->srv_stride_;
-}
-
-void Gui::srv_free(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE) {
-    auto* self = static_cast<Gui*>(info->UserData);
-    const SIZE_T start = self->srv_heap_->GetCPUDescriptorHandleForHeapStart().ptr;
-    self->srv_free_list_[self->srv_free_count_++] = static_cast<std::uint32_t>((cpu.ptr - start) / self->srv_stride_);
 }
 
 bool Gui::on_start(app::App& app, const realtime::RendererInit& init) {
     device_ = init.device;
-    ID3D12Device* d3d = device_->d3d();
-    D3D12_DESCRIPTOR_HEAP_DESC hd{};
-    hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    hd.NumDescriptors = kSrvCapacity;
-    hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-    if (FAILED(d3d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&srv_heap_)))) return false;
-    srv_stride_ = d3d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    for (std::uint32_t i = 0; i < kSrvCapacity; ++i) srv_free_list_[i] = kSrvCapacity - 1 - i;
-    srv_free_count_ = kSrvCapacity;
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -77,28 +48,16 @@ bool Gui::on_start(app::App& app, const realtime::RendererInit& init) {
     font_request_ = false;
     theme::apply_style();
 
-    ImGui_ImplDX12_InitInfo info;
-    info.Device = d3d;
-    info.CommandQueue = device_->direct_queue();
-    info.NumFramesInFlight = static_cast<int>(init.frames_in_flight);
-    info.RTVFormat = init.back_buffer_format;
-    info.DSVFormat = DXGI_FORMAT_UNKNOWN;
-    info.UserData = this;
-    info.SrvDescriptorHeap = srv_heap_.Get();
-    info.SrvDescriptorAllocFn = &Gui::srv_alloc;
-    info.SrvDescriptorFreeFn = &Gui::srv_free;
-    if (!ImGui_ImplDX12_Init(&info)) {
+    if (!gfx_start(app, init)) {
         ImGui::DestroyContext();
         return false;
     }
-    for (int i = 0; i < kImageSlots; ++i) srv_alloc(&info, &image_cpu_[i], &image_gpu_[i]);
-    // Clip thumbnails share one atlas texture (one descriptor for every thumbnail).
-    thumb_atlas_ = app.gpu().create_sampled(kAtlasSize, kAtlasSize, DXGI_FORMAT_R8G8B8A8_UNORM, L"vjjjj.gui.thumbnails");
-    srv_alloc(&info, &thumb_cpu_, &thumb_gpu_);
-    if (thumb_atlas_.valid()) d3d->CopyDescriptorsSimple(1, thumb_cpu_, app.gpu().srv(thumb_atlas_), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    create_embedded(app, &info, logo_, L"vjjjj.gui.logo");
-    create_embedded(app, &info, boss_, L"vjjjj.gui.boss");
-    create_embedded(app, &info, cover_, L"vjjjj.gui.cover");
+    // Clip thumbnails share one atlas texture (one ImGui texture id for every thumbnail).
+    thumb_atlas_ = app.gpu().create_sampled(kAtlasSize, kAtlasSize, engine::kRgba8Format, L"vjjjj.gui.thumbnails");
+    if (thumb_atlas_.valid()) thumb_id_ = texture_id(app, thumb_atlas_);
+    create_embedded(app, logo_, L"vjjjj.gui.logo");
+    create_embedded(app, boss_, L"vjjjj.gui.boss");
+    create_embedded(app, cover_, L"vjjjj.gui.cover");
 
     ed::Config cfg;
     cfg.SettingsFile = nullptr; // node layout lives in the project document
@@ -116,10 +75,11 @@ void Gui::on_stop() {
     store_workspace(true);
     services_.flush_writes(); // the window thread may already be gone
     ed::DestroyEditor(editor_);
-    thumb_atlas_.res.Reset(); // the render loop has drained the GPU before on_stop
-    logo_.tex.res.Reset();
-    boss_.tex.res.Reset();
-    ImGui_ImplDX12_Shutdown();
+    thumb_atlas_ = engine::Texture(); // the render loop has drained the GPU before on_stop
+    logo_.tex = engine::Texture();
+    boss_.tex = engine::Texture();
+    cover_.tex = engine::Texture();
+    gfx_stop();
     ImGui::DestroyContext();
     imgui_ready_ = false;
 }
@@ -138,13 +98,6 @@ void Gui::drain_input() {
     }
 }
 
-D3D12_GPU_DESCRIPTOR_HANDLE Gui::image_for(app::App& app, realtime::FrameContext& ctx, const engine::Texture* t, int slot) {
-    engine::Texture& tex = const_cast<engine::Texture&>(t && t->valid() ? *t : app.gpu().black());
-    app.gpu().transition(ctx.cmd, tex, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    device_->d3d()->CopyDescriptorsSimple(1, image_cpu_[slot], app.gpu().srv(tex), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    return image_gpu_[slot];
-}
-
 void Gui::draw(app::App& app, realtime::FrameContext& ctx) {
     if (!imgui_ready_) return;
     ImGuiIO& io = ImGui::GetIO();
@@ -153,7 +106,7 @@ void Gui::draw(app::App& app, realtime::FrameContext& ctx) {
     drain_input();
     apply_pending_workspace();
     apply_font_request();
-    ImGui_ImplDX12_NewFrame();
+    gfx_new_frame(ctx);
     ImGui::NewFrame();
 
     if (const std::uint64_t seq = core::log_sequence(); seq != log_seq_) {
@@ -214,10 +167,7 @@ void Gui::draw(app::App& app, realtime::FrameContext& ctx) {
     }
 
     ImGui::Render();
-    ctx.cmd->OMSetRenderTargets(1, &ctx.rtv, FALSE, nullptr);
-    ID3D12DescriptorHeap* heaps[] = {srv_heap_.Get()};
-    ctx.cmd->SetDescriptorHeaps(1, heaps);
-    ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), ctx.cmd);
+    gfx_render(ctx);
 }
 
 void Gui::shortcuts(app::App& app) {
@@ -304,7 +254,7 @@ void Gui::menu_bar(app::App& app, realtime::FrameContext& ctx) {
         ImGui::Separator();
         collect_menu_item(app);
         ImGui::Separator();
-        if (ImGui::MenuItem(tr("Quit"), "Alt+F4")) PostMessageW(services_.hwnd, WM_CLOSE, 0, 0);
+        if (ImGui::MenuItem(tr("Quit"), kQuitShortcut)) services_.request_close();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(tr("Edit"))) {

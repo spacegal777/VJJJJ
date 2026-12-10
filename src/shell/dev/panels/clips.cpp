@@ -8,8 +8,6 @@ void Gui::update_thumbnails(app::App& app, realtime::FrameContext& ctx) {
     app.thumbnails().poll(thumb_results_);
     if (thumb_results_.empty() || !thumb_atlas_.valid()) return;
     constexpr int tw = media::ThumbnailCache::kWidth, th = media::ThumbnailCache::kHeight;
-    constexpr std::uint32_t pitch = (tw * 4 + 255) & ~255u;
-    bool copied = false;
     for (media::ThumbnailCache::Result& r : thumb_results_) {
         Thumb& t = thumbs_[r.path];
         t.duration = r.duration;
@@ -18,40 +16,16 @@ void Gui::update_thumbnails(app::App& app, realtime::FrameContext& ctx) {
             t.error = r.ok ? "thumbnail atlas full" : r.error;
             continue;
         }
-        // Thumbnails arrive rarely (when clips are added), so a small upload buffer per thumbnail
-        // is fine; it is released once the GPU has used it.
-        D3D12_HEAP_PROPERTIES hp{.Type = D3D12_HEAP_TYPE_UPLOAD};
-        D3D12_RESOURCE_DESC bd{};
-        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        bd.Width = static_cast<UINT64>(pitch) * th;
-        bd.Height = bd.DepthOrArraySize = bd.MipLevels = 1;
-        bd.SampleDesc.Count = 1;
-        bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        rhi::ComPtr<ID3D12Resource> upload;
-        if (FAILED(device_->d3d()->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                                                           IID_PPV_ARGS(&upload)))) {
+        const int cell = thumb_next_;
+        if (!upload_rgba(app, ctx, thumb_atlas_, static_cast<std::uint32_t>((cell % kThumbCols) * tw),
+                         static_cast<std::uint32_t>((cell / kThumbCols) * th), tw, th, r.rgba.data())) {
             t.cell = -2;
             t.error = "out of memory";
             continue;
         }
-        void* p = nullptr;
-        upload->Map(0, nullptr, &p);
-        for (int y = 0; y < th; ++y) std::memcpy(static_cast<std::uint8_t*>(p) + y * pitch, r.rgba.data() + y * tw * 4, tw * 4);
-        upload->Unmap(0, nullptr);
-        const int cell = thumb_next_++;
-        app.gpu().transition(ctx.cmd, thumb_atlas_, D3D12_RESOURCE_STATE_COPY_DEST);
-        D3D12_TEXTURE_COPY_LOCATION dst{.pResource = thumb_atlas_.res.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-        dst.SubresourceIndex = 0;
-        D3D12_TEXTURE_COPY_LOCATION src{.pResource = upload.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
-        src.PlacedFootprint.Offset = 0;
-        src.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, static_cast<UINT>(tw), static_cast<UINT>(th), 1, pitch};
-        ctx.cmd->CopyTextureRegion(&dst, static_cast<UINT>((cell % kThumbCols) * tw), static_cast<UINT>((cell / kThumbCols) * th), 0, &src,
-                                   nullptr);
-        device_->defer_release(upload);
+        ++thumb_next_;
         t.cell = cell;
-        copied = true;
     }
-    if (copied) app.gpu().transition(ctx.cmd, thumb_atlas_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 }
 
 // Arena-style composition: every Clip Deck is a layer row of clip thumbnails; clicking one
@@ -204,7 +178,7 @@ void Gui::draw_thumb(const Thumb& t, ImVec2 p0, ImVec2 p1) {
         const float v0 = static_cast<float>((t.cell / kThumbCols) * media::ThumbnailCache::kHeight) / kAtlasSize;
         const float u1 = u0 + static_cast<float>(media::ThumbnailCache::kWidth) / kAtlasSize;
         const float v1 = v0 + static_cast<float>(media::ThumbnailCache::kHeight) / kAtlasSize;
-        dl->AddImage(static_cast<ImTextureID>(thumb_gpu_.ptr), p0, p1, ImVec2(u0, v0), ImVec2(u1, v1));
+        dl->AddImage(thumb_id_, p0, p1, ImVec2(u0, v0), ImVec2(u1, v1));
     } else {
         dl->AddRectFilled(p0, p1, theme::c().thumb_placeholder);
         const char* msg = t.cell == -2 ? "no preview" : "...";
@@ -703,8 +677,7 @@ void Gui::layers(app::App& app, realtime::FrameContext& ctx) {
         // Live preview of the layer (the deck's output before mixing).
         const ImVec2 q = ImGui::GetCursorScreenPos();
         if (image_slot < kImageSlots) {
-            const D3D12_GPU_DESCRIPTOR_HANDLE h = image_for(app, ctx, app.runtime().node_result(n.id), image_slot++);
-            ImGui::Image(static_cast<ImTextureID>(h.ptr), ImVec2(pw, ph));
+            ImGui::Image(image_for(app, ctx, app.runtime().node_result(n.id), image_slot++), ImVec2(pw, ph));
         } else {
             ImGui::Dummy(ImVec2(pw, ph));
         }
@@ -801,7 +774,7 @@ void Gui::layers(app::App& app, realtime::FrameContext& ctx) {
 // to the bin and play the first one on that layer; anywhere else -> append to the current page.
 void Gui::handle_file_drop(app::App& app) {
     std::vector<std::string> dropped;
-    POINT drop_at{};
+    Point drop_at{};
     if (!services_.take_drop(dropped, drop_at)) return;
     add_music(app, dropped); // audio files go to the Music playlist
     std::erase_if(dropped, [](const std::string& p) { return !is_media_file(p); });

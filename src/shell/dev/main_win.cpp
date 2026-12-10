@@ -1,4 +1,5 @@
-// VJJJJ development shell.
+// VJJJJ development shell, Windows entry point (Win32 window, message loop, DXGI swap chain).
+// The shared parts (options, report, verification overlays) are in main_common.cpp.
 //
 // Threads: this (UI) thread owns the window, its message loop and modal dialogs; the render loop
 // (vjjjj.render) runs the engine and the ImGui GUI; the session (vjjjj.control) owns the Document.
@@ -10,6 +11,7 @@
 //                  [--output MONITOR_INDEX] [--play] [--hide-gui]
 
 #include "gui.hpp"
+#include "main_common.hpp"
 #include "input_events.hpp"
 #include "shell_services.hpp"
 
@@ -36,34 +38,10 @@
 #include <string_view>
 
 using namespace vjjjj;
+using shell::Options;
 namespace fs = std::filesystem;
 
 namespace {
-
-struct Options {
-    bool warp = false;
-    bool shader_cache = true;
-#ifdef NDEBUG
-    bool debug_layer = false; // release builds (and the distributed app): opt in with --debug-layer
-#else
-    bool debug_layer = true;
-#endif
-    bool gpu_validation = false;
-    bool vsync = true;
-    bool audio = true;
-    bool session = true; // --no-session: neither restore nor autosave the last session
-    bool midi = true;
-    std::uint32_t frames_in_flight = 2;
-    double run_seconds = 0.0;
-    std::string stats_out;
-    std::string project;
-    std::string shaders;
-    std::string record;
-    bool edit_storm = false;
-    int output_monitor = -1;
-    bool play = false;
-    bool hide_gui = false;
-};
 
 struct ShellState {
     shell::InputQueue input;
@@ -159,7 +137,7 @@ LRESULT CALLBACK output_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 void open_output_window(HWND owner) {
     ShellState& s = *g_shell;
     if (s.output_hwnd || !s.loop) return;
-    const RECT r = s.services.output_rect;
+    const shell::Rect r = s.services.output_rect;
     s.output_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"VJJJJ.Output", L"VJJJJ Output", WS_POPUP | WS_VISIBLE, r.left, r.top,
                                     r.right - r.left, r.bottom - r.top, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!s.output_hwnd) return;
@@ -276,7 +254,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             std::scoped_lock lock(g_shell->services.drop_mutex);
             auto& s = g_shell->services;
             s.dropped.insert(s.dropped.end(), files.begin(), files.end());
-            s.drop_point = pt;
+            s.drop_point = {pt.x, pt.y};
             s.drop_ready.store(true, std::memory_order_release);
         }
         return 0;
@@ -336,44 +314,6 @@ std::string to_utf8(const wchar_t* w) {
     return s;
 }
 
-bool parse_args(int argc, wchar_t** argv, Options& o) {
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = to_utf8(argv[i]);
-        auto next = [&]() -> std::string { return i + 1 < argc ? to_utf8(argv[++i]) : std::string(); };
-        if (arg == "--warp") o.warp = true;
-        else if (arg == "--no-debug-layer") o.debug_layer = false;
-        else if (arg == "--debug-layer") o.debug_layer = true;
-        else if (arg == "--gpu-validation") o.gpu_validation = true;
-        else if (arg == "--no-vsync") o.vsync = false;
-        else if (arg == "--no-audio") o.audio = false;
-        else if (arg == "--no-session") o.session = false;
-        else if (arg == "--no-midi") o.midi = false;
-        else if (arg == "--no-shader-cache") o.shader_cache = false;
-        else if (arg == "--frames-in-flight") {
-            const std::string v = next();
-            std::from_chars(v.data(), v.data() + v.size(), o.frames_in_flight);
-        } else if (arg == "--run-seconds") {
-            const std::string v = next();
-            std::from_chars(v.data(), v.data() + v.size(), o.run_seconds);
-        } else if (arg == "--stats-out") o.stats_out = next();
-        else if (arg == "--shaders") o.shaders = next();
-        else if (arg == "--record") o.record = next();
-        else if (arg == "--edit-storm") o.edit_storm = true;
-        else if (arg == "--play") o.play = true;
-        else if (arg == "--hide-gui") o.hide_gui = true;
-        else if (arg == "--output") {
-            const std::string v = next();
-            std::from_chars(v.data(), v.data() + v.size(), o.output_monitor);
-        }
-        else if (!arg.starts_with("--") && o.project.empty()) o.project = arg;
-        else {
-            VJ_LOG_ERROR("unknown argument: {}", arg);
-            return false;
-        }
-    }
-    return true;
-}
-
 fs::path find_shader_dir(const Options& o) {
     if (!o.shaders.empty()) return fs::path(std::u8string(o.shaders.begin(), o.shaders.end()));
 #ifdef VJJJJ_SOURCE_SHADER_DIR
@@ -384,125 +324,6 @@ fs::path find_shader_dir(const Options& o) {
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     return fs::path(exe).parent_path() / "shaders";
 }
-
-const char* exit_name(realtime::LoopExit e) {
-    switch (e) {
-    case realtime::LoopExit::Running: return "running";
-    case realtime::LoopExit::Requested: return "requested";
-    case realtime::LoopExit::TimeElapsed: return "time_elapsed";
-    case realtime::LoopExit::Error: return "error";
-    }
-    return "?";
-}
-
-std::string json_escape(std::string_view s) {
-    std::string out;
-    for (char c : s) {
-        if (c == '"' || c == '\\') out.push_back('\\');
-        if (static_cast<unsigned char>(c) >= 0x20) out.push_back(c);
-    }
-    return out;
-}
-
-std::string build_report(const Options& o, rhi::Device& dev, realtime::RenderLoop& loop, std::uint32_t w, std::uint32_t h) {
-    realtime::FrameStats& st = loop.stats();
-    const realtime::IntervalSummary s = st.run_summary();
-    std::string slow = "[";
-    const std::size_t logged = std::min<std::size_t>(st.slow_intervals(), realtime::FrameStats::kSlowLog);
-    for (std::size_t i = 0; i < logged; ++i) {
-        slow += std::format("{}{{\"frame\": {}, \"ms\": {:.3f}}}", i ? ", " : "", st.slow_log()[i].frame, st.slow_log()[i].interval_ms);
-    }
-    slow += "]";
-    return std::format(
-        "{{\n"
-        "  \"adapter\": \"{}\",\n"
-        "  \"output\": [{}, {}],\n"
-        "  \"vsync\": {},\n"
-        "  \"frames_in_flight\": {},\n"
-        "  \"exit\": \"{}\",\n"
-        "  \"frames\": {},\n"
-        "  \"refresh_period_ms\": {:.4f},\n"
-        "  \"interval_ms\": {{ \"p50\": {:.4f}, \"p95\": {:.4f}, \"p99\": {:.4f}, \"p999\": {:.4f}, \"max\": {:.4f} }},\n"
-        "  \"interval_log_truncated\": {},\n"
-        "  \"missed_refreshes_dxgi\": {},\n"
-        "  \"slow_intervals\": {},\n"
-        "  \"slow_interval_log\": {},\n"
-        "  \"cpu_ms_max\": {:.4f},\n"
-        "  \"gpu_ms_max\": {:.4f},\n"
-        "  \"validation_active\": {},\n"
-        "  \"validation_errors\": {},\n"
-        "  \"validation_warnings\": {}\n"
-        "}}\n",
-        json_escape(dev.adapter_name()), w, h, o.vsync, o.frames_in_flight, exit_name(loop.exit_reason()), st.frames(),
-        st.refresh_period_ms(), s.p50, s.p95, s.p99, s.p999, s.max, st.run_log_truncated(), st.missed_refreshes(),
-        st.slow_intervals(), slow, st.cpu_ms_max(), st.gpu_ms_max(), dev.validation_active(), dev.validation_errors(),
-        dev.validation_warnings());
-}
-
-// Starts recording a few frames after start-up (verification runs: --record).
-class AutoRecord final : public app::Overlay {
-public:
-    AutoRecord(app::Overlay& inner, std::string path) : inner_(inner), path_(std::move(path)) {}
-    bool on_start(app::App& a, const realtime::RendererInit& init) override { return inner_.on_start(a, init); }
-    void draw(app::App& a, realtime::FrameContext& ctx) override {
-        if (!started_ && ctx.engine_time > 1.0) {
-            const doc::Settings& s = a.doc().settings;
-            a.recorder().start(path_, s.width, s.height, static_cast<int>(s.fps), a.engine_time());
-            started_ = true;
-        }
-        inner_.draw(a, ctx);
-    }
-    void on_stop() override { inner_.on_stop(); }
-
-private:
-    app::Overlay& inner_;
-    std::string path_;
-    bool started_ = false;
-};
-
-// --edit-storm: performs a structural or parameter edit every 100 ms while the output runs
-// (ROADMAP.md M1 acceptance: live edits must not drop frames). Uses only public commands.
-class EditStorm final : public app::Overlay {
-public:
-    explicit EditStorm(app::Overlay& inner) : inner_(inner) {}
-    bool on_start(app::App& a, const realtime::RendererInit& init) override { return inner_.on_start(a, init); }
-    void on_stop() override { inner_.on_stop(); }
-    void draw(app::App& a, realtime::FrameContext& ctx) override {
-        if (ctx.engine_time - last_ >= 0.1 && ctx.engine_time > 1.0) {
-            last_ = ctx.engine_time;
-            step(a);
-        }
-        inner_.draw(a, ctx);
-    }
-    int edits = 0;
-
-private:
-    void step(app::App& a) {
-        const doc::Document& d = a.doc();
-        const doc::Node* blend = nullptr;
-        for (const doc::Node& n : d.nodes)
-            if (n.type == "vjjjj.mix.blend") blend = &n;
-        if (!blend) return;
-        auto& s = a.session();
-        switch (edits % 5) {
-        case 0: // add a generator and wire it into the blend's second input
-            extra_ = doc::ObjectId::generate();
-            s.submit(doc::add_node(extra_, (edits / 5) % 2 ? "vjjjj.gen.plasma" : "vjjjj.gen.shape", 0, 400));
-            s.submit(doc::connect(extra_, blend->id, "b"));
-            break;
-        case 1: s.submit(doc::set_param(blend->id, "mode", doc::Value::number(static_cast<float>((edits / 5) % 8)))); break;
-        case 2: s.submit(doc::set_bypass(blend->id, true)); break;
-        case 3: s.submit(doc::set_bypass(blend->id, false)); break;
-        case 4: // remove it again (the blend input falls back to unconnected)
-            if (extra_.valid()) s.submit(doc::remove_node(extra_));
-            break;
-        }
-        ++edits;
-    }
-    app::Overlay& inner_;
-    double last_ = 0.0;
-    doc::ObjectId extra_;
-};
 
 // The executable uses the Windows subsystem, so no console window appears when it is started from
 // Explorer. If the parent redirected stderr (pipe/file) the CRT already writes there; if it was
@@ -550,7 +371,9 @@ int wmain(int argc, wchar_t** argv) {
     connect_console();
     if (const fs::path log = default_log_path(); !log.empty()) core::set_log_file(log);
     Options opt;
-    if (!parse_args(argc, argv, opt)) return fail("Invalid command line. See the log for the unknown argument.");
+    std::vector<std::string> args;
+    for (int i = 1; i < argc; ++i) args.push_back(to_utf8(argv[i]));
+    if (!shell::parse_args(args, opt)) return fail("Invalid command line. See the log for the unknown argument.");
     g_interactive = opt.run_seconds <= 0.0;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE); // file dialogs
@@ -610,6 +433,7 @@ int wmain(int argc, wchar_t** argv) {
                                 rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, inst, nullptr);
     if (!hwnd) return fail("Could not create the main window.");
     shell_state->services.hwnd = hwnd;
+    shell_state->services.post_message = [](void* h, unsigned m, std::uintptr_t w) { PostMessageW(static_cast<HWND>(h), m, w, 0); };
     AddClipboardFormatListener(hwnd);
     DragAcceptFiles(hwnd, TRUE);
     read_clipboard(hwnd, shell_state->services);
@@ -627,9 +451,9 @@ int wmain(int argc, wchar_t** argv) {
     if (!swapchain) return fail("Could not create the swap chain: " + swapchain.error());
 
     shell::Gui gui(shell_state->input, shell_state->services, opt.vsync, !opt.hide_gui);
-    AutoRecord auto_record(gui, opt.record);
+    shell::AutoRecord auto_record(gui, opt.record);
     app::Overlay* overlay = opt.record.empty() ? static_cast<app::Overlay*>(&gui) : &auto_record;
-    EditStorm storm(*overlay);
+    shell::EditStorm storm(*overlay);
     if (opt.edit_storm) overlay = &storm;
     application.set_overlay(overlay);
     application.transport.playing = opt.play; // render thread not started yet
@@ -670,7 +494,7 @@ int wmain(int argc, wchar_t** argv) {
     loop.join();
     shell_state->loop = nullptr;
 
-    std::string report = build_report(opt, **device, loop, (*swapchain)->width(), (*swapchain)->height());
+    std::string report = shell::build_report(opt, **device, loop, (*swapchain)->width(), (*swapchain)->height());
     if (opt.edit_storm) report.insert(report.size() - 3, std::format(",\n  \"edits\": {}", storm.edits));
     std::fputs(report.c_str(), stdout);
     if (!opt.stats_out.empty()) std::ofstream(opt.stats_out, std::ios::binary) << report;
