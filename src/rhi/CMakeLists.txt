@@ -1,5 +1,5 @@
 add_library(vjjjj_rhi STATIC
-    src/device.cpp
+    src/device_d3d12.cpp
     src/swapchain.cpp
     src/gpu_timer.cpp
 )
