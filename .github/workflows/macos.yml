@@ -92,6 +92,8 @@ jobs:
           key: vcpkg-arm64-osx-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
 
       - name: Build and test (Debug)
+        env:
+          MTL_DEBUG_LAYER: "1" # Metal API validation for the GPU tests (rhi, engine)
         run: scripts/build.sh --config debug
 
       - name: Upload logs

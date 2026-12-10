@@ -49,6 +49,7 @@ struct ShaderEntry {
 struct MslResult {
     std::string source;      // Metal Shading Language source
     std::string entry;       // entry point name in the MSL (SPIRV-Cross may rename "main")
+    std::uint32_t threads[3] = {1, 1, 1}; // compute: [numthreads] (Metal needs it at dispatch)
 };
 
 // Translate SPIR-V (from DXC with spirv_dxc_args) to MSL 3.0 for macOS. Never called on the

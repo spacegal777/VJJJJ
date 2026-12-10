@@ -45,7 +45,7 @@ public:
         Pipeline compute_pso;
     };
 
-    ShaderLibrary() = default;
+    ShaderLibrary(); // defined with the backend (Backend is incomplete here)
     ~ShaderLibrary();
     ShaderLibrary(const ShaderLibrary&) = delete;
     ShaderLibrary& operator=(const ShaderLibrary&) = delete;

@@ -2,6 +2,7 @@
 
 #include <spirv_msl.hpp>
 
+#include <algorithm>
 #include <exception>
 #include <format>
 
@@ -115,6 +116,9 @@ std::expected<MslResult, std::string> spirv_to_msl(std::span<const std::uint32_t
         MslResult out;
         out.source = c.compile();
         out.entry = c.get_cleansed_entry_point_name(std::string(entry), model);
+        if (stage == ShaderStage::Compute) {
+            for (std::uint32_t i = 0; i < 3; ++i) out.threads[i] = std::max(1u, c.get_execution_mode_argument(spv::ExecutionModeLocalSize, i));
+        }
         return out;
     } catch (const std::exception& e) {
         return std::unexpected(std::string("SPIR-V to MSL: ") + e.what());

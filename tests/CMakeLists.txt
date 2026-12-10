@@ -44,17 +44,33 @@ if(VJJJJ_PLATFORM_MACOS)
 endif()
 vjjjj_copy_dxc(vjjjj_shader_tests)
 
+# GPU device: fence test everywhere, D3D12 offscreen clear on Windows.
+if(VJJJJ_PLATFORM_WINDOWS)
+    set(_rhi_tests rhi/test_device_fence.cpp rhi/test_offscreen_clear.cpp)
+else()
+    set(_rhi_tests rhi/test_device_fence.cpp)
+endif()
+vjjjj_test(vjjjj_rhi_tests
+    SOURCES ${_rhi_tests}
+    LIBS vjjjj::rhi)
+
+# GPU engine tests: D3D12 (debug layer) on Windows, Metal (MTL_DEBUG_LAYER=1 in CI) on macOS.
+if(VJJJJ_PLATFORM_WINDOWS)
+    set(_engine_harness engine/gpu_harness_d3d12.cpp)
+else()
+    set(_engine_harness engine/gpu_harness_metal.mm)
+    set_source_files_properties(engine/gpu_harness_metal.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+endif()
+vjjjj_test(vjjjj_engine_tests
+    SOURCES engine/test_engine.cpp ${_engine_harness}
+    LIBS vjjjj::engine vjjjj::media vjjjj::control)
+if(VJJJJ_PLATFORM_MACOS)
+    target_link_libraries(vjjjj_engine_tests PRIVATE "-framework Metal" "-framework Foundation")
+endif()
+vjjjj_copy_dxc(vjjjj_engine_tests)
+
 # Modules not ported to macOS yet (MAC_PORT.md) are Windows-only for now.
 if(VJJJJ_PLATFORM_WINDOWS)
-    vjjjj_test(vjjjj_rhi_tests
-        SOURCES rhi/test_offscreen_clear.cpp
-        LIBS vjjjj::rhi)
-
-    vjjjj_test(vjjjj_engine_tests
-        SOURCES engine/test_engine.cpp engine/gpu_harness_d3d12.cpp
-        LIBS vjjjj::engine vjjjj::media vjjjj::control)
-    vjjjj_copy_dxc(vjjjj_engine_tests)
-
     vjjjj_test(vjjjj_app_tests
         SOURCES app/test_session.cpp app/test_media_collector.cpp app/test_session_store.cpp
         LIBS vjjjj::app)

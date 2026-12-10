@@ -40,20 +40,28 @@ function(vjjjj_copy_dxc target)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${VJJJJ_DXC_RUNTIME} $<TARGET_FILE_DIR:${target}>)
 endfunction()
 
-# The GPU engine (D3D12). The Metal backend is MAC_PORT.md step 4.
+# The GPU engine: one backend per platform (ADR-049). The recorder (video encoding of the output)
+# is Windows-only until MAC_PORT.md step 6.
+add_library(vjjjj_engine STATIC
+    src/shader_library.cpp
+    src/graph_runtime.cpp
+    src/flash_guard.cpp
+)
 if(VJJJJ_PLATFORM_WINDOWS)
-    add_library(vjjjj_engine STATIC
+    target_sources(vjjjj_engine PRIVATE
         src/gpu_context_d3d12.cpp
-        src/shader_library.cpp
         src/shader_library_d3d12.cpp
-        src/graph_runtime.cpp
-        src/recorder.cpp
-        src/flash_guard.cpp
-    )
-    add_library(vjjjj::engine ALIAS vjjjj_engine)
-    target_include_directories(vjjjj_engine PUBLIC include)
-    target_link_libraries(vjjjj_engine
-        PUBLIC vjjjj::rhi vjjjj::graph vjjjj::shader_cross
-        PRIVATE vjjjj::media vjjjj::control)
-    vjjjj_configure_target(vjjjj_engine)
+        src/recorder.cpp)
+else()
+    target_sources(vjjjj_engine PRIVATE
+        src/gpu_context_metal.mm
+        src/shader_library_metal.mm)
+    set_source_files_properties(src/gpu_context_metal.mm src/shader_library_metal.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_link_libraries(vjjjj_engine PRIVATE "-framework Metal" "-framework Foundation")
 endif()
+add_library(vjjjj::engine ALIAS vjjjj_engine)
+target_include_directories(vjjjj_engine PUBLIC include)
+target_link_libraries(vjjjj_engine
+    PUBLIC vjjjj::rhi vjjjj::graph vjjjj::shader_cross
+    PRIVATE vjjjj::media vjjjj::control)
+vjjjj_configure_target(vjjjj_engine)

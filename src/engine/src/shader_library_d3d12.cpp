@@ -26,6 +26,8 @@ struct ShaderLibrary::Backend {
     std::vector<std::uint8_t> vs; // full-screen triangle for "pixel" pipelines
 };
 
+ShaderLibrary::ShaderLibrary() = default;
+
 ShaderLibrary::~ShaderLibrary() {
     shutdown();
 }

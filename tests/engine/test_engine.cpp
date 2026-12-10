@@ -721,7 +721,7 @@ TEST_CASE("Compiled shaders are cached on disk and found again", "[engine][gpu][
     engine::GpuContext gpu;
     std::string err;
     REQUIRE(gpu.init(**d, 1, err));
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "vjjjj_cache_test_" + unique_suffix();
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("vjjjj_cache_test_" + unique_suffix());
     std::filesystem::remove_all(dir);
     const std::string src = "float4 main(float4 p : SV_Position) : SV_Target { return float4(0.25, 0.5, 0.75, 1); }";
     std::vector<std::uint8_t> first;
