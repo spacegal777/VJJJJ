@@ -1,6 +1,7 @@
 #include "vjjjj/media/video_encoder.hpp"
 
 #include "vjjjj/core/log.hpp"
+#include "vjjjj/core/platform.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -9,7 +10,6 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
-#include <windows.h>
 
 #include <chrono>
 
@@ -58,7 +58,7 @@ void VideoEncoder::submit(int slot, std::int64_t frame_index, std::uint64_t fenc
 }
 
 void VideoEncoder::thread_main() {
-    SetThreadDescription(GetCurrentThread(), L"vjjjj.encode");
+    core::platform::set_thread_name("vjjjj.encode");
     AVFormatContext* fmt = nullptr;
     AVCodecContext* ctx = nullptr;
     AVStream* stream = nullptr;

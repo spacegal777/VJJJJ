@@ -12,6 +12,10 @@
 
 namespace vjjjj::media {
 
+namespace detail {
+class TextDrawer;
+}
+
 struct TextStyle {
     std::string text;              // UTF-8, may contain newlines
     std::string font = "Segoe UI"; // family name
@@ -23,7 +27,7 @@ struct TextStyle {
     friend bool operator==(const TextStyle&, const TextStyle&) = default;
 };
 
-// Renders text with DirectWrite/Direct2D on its own thread into consumer-owned memory
+// Renders text on its own thread (DirectWrite on Windows, CoreText on macOS) into consumer-owned memory
 // (premultiplied BGRA8, white glyphs; colour is applied on the GPU). Same slot protocol as
 // VideoDecoder: the render thread never waits. Only the newest request is rendered.
 class TextRasterizer {
@@ -56,7 +60,7 @@ public:
 private:
     enum SlotState : int { Free = 0, Writing = 1, Ready = 2, InUse = 3 };
     void thread_main();
-    void run_worker(const std::function<void(std::string)>& set_error);
+    void run_worker(detail::TextDrawer& drawer, const std::function<void(std::string)>& set_error);
 
     std::uint32_t width_, height_;
     std::array<Slot, kSlots> slots_;

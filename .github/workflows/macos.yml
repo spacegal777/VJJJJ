@@ -9,7 +9,9 @@ on:
 
 concurrency:
   group: macos-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push waits instead of cancelling: a cancelled run would lose the DXC build, which
+  # is cached only when its job finishes.
+  cancel-in-progress: false
 
 jobs:
   # DXC built from source once and cached (ADR-051); a cache hit makes this job take seconds.

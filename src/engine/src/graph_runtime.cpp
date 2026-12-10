@@ -655,7 +655,7 @@ void GraphRuntime::run_video_node(CommandList* cmd, const doc::Document& d, Node
     }
     if (st == media::VideoDecoder::State::Opening) return;
 
-    if (!vid.upload[0]) {
+    if (!vid.upload[0].valid()) {
         const media::VideoInfo& info = dec.info();
         vid.pitch = (static_cast<std::uint32_t>(info.width) * 4 + 255) & ~255u;
         std::array<media::FrameSlot, media::VideoDecoder::kSlots> slots{};
@@ -786,7 +786,7 @@ bool GraphRuntime::pump_video(CommandList* cmd, NodeRuntime::Video& vid, std::st
         return false;
     }
     if (st == media::VideoDecoder::State::Opening) return true;
-    if (!vid.upload[0]) {
+    if (!vid.upload[0].valid()) {
         const media::VideoInfo& info = dec.info();
         vid.pitch = (static_cast<std::uint32_t>(info.width) * 4 + 255) & ~255u;
         std::array<media::FrameSlot, media::VideoDecoder::kSlots> slots{};

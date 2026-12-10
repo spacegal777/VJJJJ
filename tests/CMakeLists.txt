@@ -60,6 +60,12 @@ if(VJJJJ_PLATFORM_WINDOWS)
         LIBS vjjjj::app)
 
     vjjjj_test(vjjjj_media_tests
-        SOURCES media/test_text.cpp media/test_music.cpp
+        SOURCES media/test_text.cpp media/test_thumbnails.cpp media/test_music.cpp
         LIBS vjjjj::media windowscodecs ole32)
+endif()
+if(VJJJJ_PLATFORM_MACOS)
+    # The music player and audio files are MAC_PORT.md step 6.
+    vjjjj_test(vjjjj_media_tests
+        SOURCES media/test_text.cpp
+        LIBS vjjjj::media)
 endif()

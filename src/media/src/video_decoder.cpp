@@ -1,6 +1,7 @@
 #include "vjjjj/media/video_decoder.hpp"
 
 #include "vjjjj/core/log.hpp"
+#include "vjjjj/core/platform.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -9,7 +10,6 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
-#include <windows.h>
 
 #include <chrono>
 
@@ -84,7 +84,7 @@ void VideoDecoder::release_after(int slot, std::uint64_t fence_value) {
 }
 
 void VideoDecoder::thread_main() {
-    SetThreadDescription(GetCurrentThread(), L"vjjjj.decode");
+    core::platform::set_thread_name("vjjjj.decode");
     AVFormatContext* fmt = nullptr;
     AVCodecContext* ctx = nullptr;
     SwsContext* sws = nullptr;

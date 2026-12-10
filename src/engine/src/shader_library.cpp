@@ -157,8 +157,8 @@ std::unique_ptr<ShaderBuild> ShaderLibrary::build(std::uint64_t key, const fs::p
     std::string err;
     const auto t0 = std::chrono::steady_clock::now();
     if (!build_pipelines(*b, *meta, full, err)) {
-        b->pso = {};
-        b->compute_pso = {};
+        b->pso = Pipeline();
+        b->compute_pso = Pipeline();
         b->error = err;
         return b;
     }
