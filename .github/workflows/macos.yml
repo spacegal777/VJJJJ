@@ -16,9 +16,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 120
     env:
-      VCPKG_ROOT: ${{ github.workspace }}/../vcpkg
-      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/../vcpkg-archives
-      VCPKG_DOWNLOADS: ${{ github.workspace }}/../vcpkg-downloads
+      VCPKG_ROOT: /Users/runner/vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: /Users/runner/vcpkg-archives
+      VCPKG_DOWNLOADS: /Users/runner/vcpkg-downloads
     steps:
       - uses: actions/checkout@v4
 
@@ -31,10 +31,10 @@ jobs:
 
       - name: vcpkg (pinned to the manifest baseline, 2025.08.27)
         run: |
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE" "$VCPKG_DOWNLOADS"
           git clone --depth 1 --branch 2025.08.27 https://github.com/microsoft/vcpkg "$VCPKG_ROOT"
           test "$(git -C "$VCPKG_ROOT" rev-parse HEAD)" = "$(sed -n 's/.*"builtin-baseline": *"\([0-9a-f]*\)".*/\1/p' vcpkg.json)"
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
-          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE" "$VCPKG_DOWNLOADS"
 
       - name: Restore vcpkg binary cache
         uses: actions/cache@v4

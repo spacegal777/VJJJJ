@@ -11,7 +11,7 @@ function(vjjjj_test name)
 endfunction()
 
 vjjjj_test(vjjjj_core_tests
-    SOURCES core/test_object_id.cpp core/test_spsc_queue.cpp core/test_mpmc_queue.cpp core/test_triple_buffer.cpp
+    SOURCES core/test_object_id.cpp core/test_spsc_queue.cpp core/test_mpmc_queue.cpp core/test_triple_buffer.cpp core/test_platform.cpp
     LIBS vjjjj::core)
 
 vjjjj_test(vjjjj_doc_tests
@@ -22,15 +22,19 @@ vjjjj_test(vjjjj_graph_tests
     SOURCES graph/test_graph.cpp
     LIBS vjjjj::graph)
 
+vjjjj_test(vjjjj_control_tests
+    SOURCES control/test_control.cpp control/test_timeline.cpp control/test_cues.cpp control/test_sequencer.cpp control/test_keys.cpp
+    LIBS vjjjj::control)
+
+vjjjj_test(vjjjj_shell_tests
+    SOURCES shell/test_theme.cpp shell/test_barrage.cpp shell/test_maze.cpp shell/test_i18n.cpp
+    LIBS vjjjj::theme vjjjj::game vjjjj::i18n)
+
 # Modules not ported to macOS yet (MAC_PORT.md) are Windows-only for now.
 if(VJJJJ_PLATFORM_WINDOWS)
     vjjjj_test(vjjjj_rhi_tests
         SOURCES rhi/test_offscreen_clear.cpp
         LIBS vjjjj::rhi)
-
-    vjjjj_test(vjjjj_control_tests
-        SOURCES control/test_control.cpp control/test_timeline.cpp control/test_cues.cpp control/test_sequencer.cpp control/test_keys.cpp
-        LIBS vjjjj::control)
 
     vjjjj_test(vjjjj_engine_tests
         SOURCES engine/test_engine.cpp engine/test_shader_cross.cpp
@@ -41,10 +45,6 @@ if(VJJJJ_PLATFORM_WINDOWS)
     vjjjj_test(vjjjj_app_tests
         SOURCES app/test_session.cpp app/test_media_collector.cpp app/test_session_store.cpp
         LIBS vjjjj::app)
-
-    vjjjj_test(vjjjj_shell_tests
-        SOURCES shell/test_theme.cpp shell/test_barrage.cpp shell/test_maze.cpp shell/test_i18n.cpp
-        LIBS vjjjj::theme vjjjj::game vjjjj::i18n)
 
     vjjjj_test(vjjjj_media_tests
         SOURCES media/test_text.cpp media/test_music.cpp

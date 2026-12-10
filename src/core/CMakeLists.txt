@@ -11,4 +11,7 @@ add_library(vjjjj_core STATIC
 )
 add_library(vjjjj::core ALIAS vjjjj_core)
 target_include_directories(vjjjj_core PUBLIC include)
+if(WIN32)
+    target_link_libraries(vjjjj_core PRIVATE shell32 ole32) # SHGetKnownFolderPath, CoTaskMemFree
+endif()
 vjjjj_configure_target(vjjjj_core)

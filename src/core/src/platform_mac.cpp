@@ -1,11 +1,13 @@
 #include "vjjjj/core/platform.hpp"
 
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -26,6 +28,8 @@ bool debugger_present() {
 
 void debug_break() { __builtin_debugtrap(); }
 
+void set_thread_name(const char* name) { pthread_setname_np(name); }
+
 std::string local_time_text() {
     timeval tv{};
     gettimeofday(&tv, nullptr);
@@ -39,6 +43,30 @@ std::string local_time_text() {
 
 std::FILE* open_shared_write(const std::filesystem::path& path) {
     return std::fopen(path.c_str(), "wb"); // POSIX files are always readable by others while open
+}
+
+std::filesystem::path env_path(const char* name) {
+    const char* v = std::getenv(name);
+    return v && *v ? std::filesystem::path(v) : std::filesystem::path();
+}
+
+namespace {
+std::filesystem::path home() { return env_path("HOME"); }
+} // namespace
+
+std::filesystem::path user_data_dir() {
+    const auto h = home();
+    return h.empty() ? h : h / "Library" / "Application Support" / "VJJJJ";
+}
+
+std::filesystem::path user_cache_dir() {
+    const auto h = home();
+    return h.empty() ? h : h / "Library" / "Caches" / "VJJJJ";
+}
+
+std::filesystem::path documents_dir() {
+    const auto h = home();
+    return h.empty() ? h : h / "Documents" / "VJJJJ";
 }
 
 std::expected<void, std::string> replace_file(const std::filesystem::path& source, const std::filesystem::path& target) {
