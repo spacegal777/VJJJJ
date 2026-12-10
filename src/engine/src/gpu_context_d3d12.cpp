@@ -8,6 +8,19 @@
 
 namespace vjjjj::engine {
 
+D3D12_RESOURCE_STATES d3d12_state(Access a) {
+    switch (a) {
+    case Access::PixelRead: return D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    case Access::AnyRead: return D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+    case Access::NonPixelRead: return D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    case Access::RenderTarget: return D3D12_RESOURCE_STATE_RENDER_TARGET;
+    case Access::UnorderedAccess: return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    case Access::CopyDest: return D3D12_RESOURCE_STATE_COPY_DEST;
+    case Access::CopySource: return D3D12_RESOURCE_STATE_COPY_SOURCE;
+    }
+    return D3D12_RESOURCE_STATE_COMMON;
+}
+
 bool DescriptorPool::init(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type, std::uint32_t capacity) {
     D3D12_DESCRIPTOR_HEAP_DESC d{};
     d.Type = type;
@@ -433,6 +446,168 @@ void GpuContext::draw_fullscreen_rect(ID3D12GraphicsCommandList* cmd, ID3D12Pipe
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmd->DrawInstanced(3, 1, 0, 0);
     ++passes_;
+}
+
+// --- backend-neutral API ---
+
+void GpuContext::clear(ID3D12GraphicsCommandList* cmd, Texture& t, const float rgba[4]) {
+    cmd->ClearRenderTargetView(rtv(t), rgba, 0, nullptr);
+}
+
+void GpuContext::clear_depth(ID3D12GraphicsCommandList* cmd, DepthTarget& d) {
+    cmd->ClearDepthStencilView(dsv(d), D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+}
+
+void GpuContext::draw_fullscreen(ID3D12GraphicsCommandList* cmd, const Pipeline& pso, Texture& target, const PassConstants& c,
+                                 const TextureTable& table) {
+    draw_fullscreen_rect(cmd, pso.Get(), rtv(target), 0, 0, target.width, target.height, upload_constants(c), bind_table(table));
+}
+
+void GpuContext::draw_fullscreen_rect(ID3D12GraphicsCommandList* cmd, const Pipeline& pso, Texture& target, std::uint32_t x,
+                                      std::uint32_t y, std::uint32_t w, std::uint32_t h, const PassConstants& c,
+                                      const TextureTable& table) {
+    draw_fullscreen_rect(cmd, pso.Get(), rtv(target), x, y, w, h, upload_constants(c), bind_table(table));
+}
+
+void GpuContext::draw_instanced(ID3D12GraphicsCommandList* cmd, const Pipeline& pso, Texture& target, DepthTarget* depth,
+                                const PassConstants& c, const TextureTable& table, const StructuredBuffer* t6, std::uint32_t vertices,
+                                std::uint32_t instances) {
+    const D3D12_GPU_VIRTUAL_ADDRESS cb = upload_constants(c);
+    const D3D12_GPU_DESCRIPTOR_HANDLE srvs = bind_srvs_ex(table, t6);
+    ID3D12DescriptorHeap* heaps[] = {gpu_heap_.Get()};
+    cmd->SetDescriptorHeaps(1, heaps);
+    cmd->SetGraphicsRootSignature(root_sig_ex_.Get());
+    cmd->SetPipelineState(pso.Get());
+    cmd->SetGraphicsRootConstantBufferView(0, cb);
+    cmd->SetGraphicsRootDescriptorTable(1, srvs);
+    const D3D12_CPU_DESCRIPTOR_HANDLE rt = rtv(target);
+    if (depth) {
+        const D3D12_CPU_DESCRIPTOR_HANDLE ds = dsv(*depth);
+        cmd->OMSetRenderTargets(1, &rt, FALSE, &ds);
+    } else {
+        cmd->OMSetRenderTargets(1, &rt, FALSE, nullptr);
+    }
+    const D3D12_VIEWPORT vp{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
+    const D3D12_RECT sc{0, 0, static_cast<LONG>(target.width), static_cast<LONG>(target.height)};
+    cmd->RSSetViewports(1, &vp);
+    cmd->RSSetScissorRects(1, &sc);
+    cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    cmd->DrawInstanced(vertices, instances, 0, 0);
+    ++passes_;
+}
+
+void GpuContext::dispatch(ID3D12GraphicsCommandList* cmd, const Pipeline& pso, const PassConstants& c, const TextureTable& table,
+                          StructuredBuffer& uav, std::uint32_t groups_x, std::uint32_t groups_y) {
+    const D3D12_GPU_VIRTUAL_ADDRESS cb = upload_constants(c);
+    const D3D12_GPU_DESCRIPTOR_HANDLE srvs = bind_srvs_ex(table);
+    const D3D12_GPU_DESCRIPTOR_HANDLE uavs = bind_uav(uav);
+    ID3D12DescriptorHeap* heaps[] = {gpu_heap_.Get()};
+    cmd->SetDescriptorHeaps(1, heaps);
+    cmd->SetComputeRootSignature(root_sig_ex_.Get());
+    cmd->SetPipelineState(pso.Get());
+    cmd->SetComputeRootConstantBufferView(0, cb);
+    cmd->SetComputeRootDescriptorTable(1, srvs);
+    cmd->SetComputeRootDescriptorTable(2, uavs);
+    cmd->Dispatch(groups_x, groups_y, 1);
+}
+
+namespace {
+
+ComPtr<ID3D12Resource> create_buffer(ID3D12Device* d3d, D3D12_HEAP_TYPE heap, UINT64 bytes, D3D12_RESOURCE_STATES state) {
+    D3D12_HEAP_PROPERTIES hp{.Type = heap};
+    D3D12_RESOURCE_DESC bd{};
+    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bd.Width = bytes;
+    bd.Height = 1;
+    bd.DepthOrArraySize = 1;
+    bd.MipLevels = 1;
+    bd.SampleDesc.Count = 1;
+    bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ComPtr<ID3D12Resource> r;
+    if (FAILED(d3d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, state, nullptr, IID_PPV_ARGS(&r)))) return nullptr;
+    return r;
+}
+
+std::uint32_t row_pitch(std::uint32_t w) {
+    return (w * 4 + 255) & ~255u; // every VJJJJ upload/readback format has 4 bytes per pixel
+}
+
+} // namespace
+
+UploadBuffer GpuContext::create_upload(std::uint32_t w, std::uint32_t h, TextureFormat fmt, const wchar_t* name) {
+    UploadBuffer b;
+    b.pitch = row_pitch(w);
+    b.res = create_buffer(device_->d3d(), D3D12_HEAP_TYPE_UPLOAD, static_cast<UINT64>(b.pitch) * h, D3D12_RESOURCE_STATE_GENERIC_READ);
+    if (!b.res) {
+        VJ_LOG_ERROR("upload buffer {}x{} creation failed", w, h);
+        return {};
+    }
+    b.res->SetName(name);
+    void* p = nullptr;
+    b.res->Map(0, nullptr, &p);
+    b.data = static_cast<std::uint8_t*>(p);
+    b.width = w;
+    b.height = h;
+    b.format = fmt;
+    return b;
+}
+
+void GpuContext::destroy(UploadBuffer& b) {
+    if (!b.valid()) return;
+    device_->defer_release(b.res);
+    b = {};
+}
+
+void GpuContext::copy_to_texture(ID3D12GraphicsCommandList* cmd, const UploadBuffer& src, Texture& t) {
+    D3D12_TEXTURE_COPY_LOCATION dst{.pResource = t.res.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+    dst.SubresourceIndex = 0;
+    D3D12_TEXTURE_COPY_LOCATION from{.pResource = src.res.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+    from.PlacedFootprint.Offset = 0;
+    from.PlacedFootprint.Footprint = {src.format, src.width, src.height, 1, src.pitch};
+    cmd->CopyTextureRegion(&dst, 0, 0, 0, &from, nullptr);
+}
+
+ReadbackBuffer GpuContext::create_readback(std::uint32_t w, std::uint32_t h, TextureFormat fmt, const wchar_t* name) {
+    ReadbackBuffer b;
+    const std::uint32_t bytes_per_pixel = fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8 : 4;
+    b.pitch = (w * bytes_per_pixel + 255) & ~255u;
+    b.res = create_buffer(device_->d3d(), D3D12_HEAP_TYPE_READBACK, static_cast<UINT64>(b.pitch) * h, D3D12_RESOURCE_STATE_COPY_DEST);
+    if (!b.res) {
+        VJ_LOG_ERROR("readback buffer {}x{} creation failed", w, h);
+        return {};
+    }
+    b.res->SetName(name);
+    b.width = w;
+    b.height = h;
+    b.format = fmt;
+    return b;
+}
+
+void GpuContext::destroy(ReadbackBuffer& b) {
+    if (!b.valid()) return;
+    device_->defer_release(b.res);
+    b = {};
+}
+
+void GpuContext::copy_to_readback(ID3D12GraphicsCommandList* cmd, Texture& t, ReadbackBuffer& dst) {
+    D3D12_TEXTURE_COPY_LOCATION to{.pResource = dst.res.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+    to.PlacedFootprint.Offset = 0;
+    to.PlacedFootprint.Footprint = {dst.format, dst.width, dst.height, 1, dst.pitch};
+    D3D12_TEXTURE_COPY_LOCATION src{.pResource = t.res.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+    src.SubresourceIndex = 0;
+    cmd->CopyTextureRegion(&to, 0, 0, 0, &src, nullptr);
+}
+
+const std::uint8_t* GpuContext::map(ReadbackBuffer& b) {
+    void* p = nullptr;
+    const D3D12_RANGE whole{0, static_cast<SIZE_T>(b.pitch) * b.height};
+    if (FAILED(b.res->Map(0, &whole, &p))) return nullptr;
+    return static_cast<const std::uint8_t*>(p);
+}
+
+void GpuContext::unmap(ReadbackBuffer& b) {
+    const D3D12_RANGE none{0, 0};
+    b.res->Unmap(0, &none);
 }
 
 } // namespace vjjjj::engine

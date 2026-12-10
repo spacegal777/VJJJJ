@@ -2,6 +2,7 @@
 
 #include "vjjjj/core/assert.hpp"
 #include "vjjjj/core/log.hpp"
+#include "vjjjj/core/platform.hpp"
 
 #include <d3d12sdklayers.h>
 
@@ -47,7 +48,10 @@ std::expected<std::unique_ptr<Device>, std::string> Device::create(const DeviceD
         return std::unexpected("CreateDXGIFactory2 failed: " + hresult_to_string(hr));
     }
 
-    if (desc.use_warp) {
+    // VJJJJ_FORCE_WARP=1: use WARP even when the caller asked for hardware. For CI machines
+    // without a GPU (TESTING.md); never set on a show machine.
+    const bool use_warp = desc.use_warp || core::platform::env_path("VJJJJ_FORCE_WARP") == "1";
+    if (use_warp) {
         if (HRESULT hr = dev->factory_->EnumWarpAdapter(IID_PPV_ARGS(&dev->adapter_)); FAILED(hr)) {
             return std::unexpected("EnumWarpAdapter failed: " + hresult_to_string(hr));
         }

@@ -111,7 +111,7 @@ public:
     ~GraphRuntime();
 
     void update(const doc::Document& d, const std::vector<doc::ObjectId>& preview_roots);
-    void execute(ID3D12GraphicsCommandList* cmd, const doc::Document& d, const FrameInputs& in);
+    void execute(CommandList* cmd, const doc::Document& d, const FrameInputs& in);
 
     // Output texture of the program (black if nothing is connected). Valid after execute().
     [[nodiscard]] Texture& output();
@@ -124,36 +124,36 @@ public:
     [[nodiscard]] std::filesystem::path shader_path_for(const doc::Document& d, const doc::Node& n);
 
 private:
-    void run_shader_node(ID3D12GraphicsCommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
+    void run_shader_node(CommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
                          const FrameInputs& in);
-    void run_video_node(ID3D12GraphicsCommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
+    void run_video_node(CommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
                         const FrameInputs& in);
     void fill_constants(PassConstants& c, const NodeRuntime& rt, const graph::ShaderMeta& meta, const FrameInputs& in,
                         std::uint32_t w, std::uint32_t h) const;
-    void run_particles(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
+    void run_particles(CommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
                        const std::array<const Texture*, graph::kMaxInputs>& inputs, const FrameInputs& in, std::uint32_t w,
                        std::uint32_t h);
-    void run_mesh(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
+    void run_mesh(CommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
                   const std::array<const Texture*, graph::kMaxInputs>& inputs, const FrameInputs& in, std::uint32_t w,
                   std::uint32_t h);
-    void run_compute2d(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
+    void run_compute2d(CommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
                        const std::array<const Texture*, graph::kMaxInputs>& inputs, const FrameInputs& in, std::uint32_t w,
                        std::uint32_t h);
-    void write_history(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const graph::ShaderMeta& meta, const Texture* input,
+    void write_history(CommandList* cmd, NodeRuntime& rt, const graph::ShaderMeta& meta, const Texture* input,
                        const FrameInputs& in, std::uint32_t w, std::uint32_t h);
-    void run_state(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
+    void run_state(CommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
                    const std::array<const Texture*, graph::kMaxInputs>& inputs, const FrameInputs& in, std::uint32_t w, std::uint32_t h);
-    void render_passes(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
+    void render_passes(CommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
                        const std::array<const Texture*, graph::kMaxInputs>& inputs, const FrameInputs& in, std::uint32_t w,
                        std::uint32_t h);
     void resolve_params(const doc::Node& n, const graph::ShaderMeta& meta, doc::ParamMap& out) const;
-    void run_text_node(ID3D12GraphicsCommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
+    void run_text_node(CommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
                        const FrameInputs& in);
-    void run_deck_node(ID3D12GraphicsCommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
+    void run_deck_node(CommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
                        const FrameInputs& in);
     // Creates upload buffers once the decoder knows the frame size, then copies the newest frame
     // for v.position into v.frame. Returns false (and sets `error`) when the clip cannot play.
-    bool pump_video(ID3D12GraphicsCommandList* cmd, NodeRuntime::Video& v, std::string& error);
+    bool pump_video(CommandList* cmd, NodeRuntime::Video& v, std::string& error);
     void retire_video(std::unique_ptr<NodeRuntime::Video> v);
     void retire_text(NodeRuntime& rt);
     void retire(NodeRuntime& rt);
@@ -175,7 +175,7 @@ private:
     std::filesystem::path video_fit_path_;
     std::filesystem::path deck_mix_path_;
     std::filesystem::path wet_mix_path_;
-    void mix_wet(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const Texture& dry, float amount, std::uint32_t w, std::uint32_t h);
+    void mix_wet(CommandList* cmd, NodeRuntime& rt, const Texture& dry, float amount, std::uint32_t w, std::uint32_t h);
     std::filesystem::path text_compose_path_;
     std::vector<std::unique_ptr<NodeRuntime::TextState>> retired_text_;
 };

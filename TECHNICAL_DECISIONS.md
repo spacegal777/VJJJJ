@@ -868,8 +868,8 @@ The owner wants to restyle the GUI freely, "like Minecraft texture packs". The d
   - The Mac path is HLSL -> DXC -> SPIR-V -> SPIRV-Cross -> MSL.
   - SPIRV-Cross (Apache-2.0) gets its own dependency entry when it is added.
   - Rejected: Apple's Metal Shader Converter. It is proprietary and not in vcpkg.
-- **Where the work happens:** a Claude Code session on the owner's Mac, on a copy of this project.
-  The Windows machine cannot build or run Apple tools.
+- **Where the work happens:** builds and tests run on GitHub Actions (ADR-052); the owner's Mac
+  runs the built app. The Windows machine cannot build or run Apple tools.
 - **Plan and mapping:** MAC_PORT.md. Each step builds, passes its tests and is checked in the
   app on the Mac. The Windows build must keep working.
 - **Open:**
@@ -895,6 +895,41 @@ The owner wants to restyle the GUI freely, "like Minecraft texture packs". The d
   - Any other register fails translation with a clear error.
 - **Exceptions:** SPIRV-Cross reports errors with exceptions. They are caught inside
   `spirv_to_msl`, which runs on the shader worker thread, never on the render thread.
+
+## ADR-051 macOS: DXC built from source — Accepted (2026-12-10)
+
+- **What:** the DirectX Shader Compiler, built from source as `libdxcompiler.dylib` by
+  `scripts/build_dxc.sh`.
+  - **Version:** v1.8.2505, the release vcpkg's `directx-dxc` port uses on Windows (baseline
+    2025.08.27), so both platforms compile the same HLSL the same way.
+  - **License:** University of Illinois/NCSA Open Source License (DXC's `LICENSE.TXT`), the same
+    as the `dxcompiler.dll` that the Windows package already ships.
+  - **Size:** about 30 MB of dylib in the app bundle. The build takes about an hour on a 3-core
+    machine, so CI caches it.
+- **Why:** MAC_PORT.md step 3. vcpkg's `directx-dxc` port supports only Windows and Linux x64,
+  and DXC publishes no macOS binaries.
+- **Loading:** `engine/dxc.*` wraps DXC on both platforms. `dxc_load_win.cpp` uses
+  `LoadLibrary`, `dxc_load_mac.cpp` uses `dlopen` (next to the executable, or in the app
+  bundle's `Contents/Frameworks`). CMake finds the macOS build through `VJJJJ_DXC_DIR`.
+- **Rejected:** the DXC in the Vulkan SDK. It is a different, newer release and a large
+  download, and the SDK installer changes the system.
+
+## ADR-052 macOS builds run on GitHub Actions — Accepted (2026-12-10)
+
+- **Why:** the owner's Mac (macOS 26.1) cannot install Apple's build tools: Software Update
+  offers no Command Line Tools for it, and the App Store Xcode needs a newer macOS. The owner
+  chose not to update macOS and asked to build on GitHub Actions instead.
+- **How:**
+  - The repository `spacegal777/VJJJJ` holds the code; the port is on the `mac-port` branch.
+  - `.github/workflows/macos.yml` builds and tests on a `macos-15` Apple Silicon runner, with a
+    vcpkg pinned to the manifest baseline and a cached binary cache.
+  - `.github/workflows/windows.yml` builds the same branch with MSVC and runs the CPU-only
+    tests, so a shared-code change that breaks Windows fails there. GPU tests still run on the
+    owner's Windows machine.
+  - The owner's Mac downloads the built app and runs it; that is where it is checked in use.
+- **Visibility:** the owner made the repository public (2026-12-10), because private
+  repositories get only about 200 macOS runner minutes a month, too few for the port.
+- **Changes ADR-049:** the work no longer happens in a session on the Mac with local tools.
 
 ## Open questions (consolidated)
 

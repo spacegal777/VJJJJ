@@ -18,16 +18,16 @@ namespace fs = std::filesystem;
 struct NodeRuntime::Video {
     std::unique_ptr<media::VideoDecoder> decoder;
     std::string path;
-    std::array<ComPtr<ID3D12Resource>, media::VideoDecoder::kSlots> upload{};
+    std::array<UploadBuffer, media::VideoDecoder::kSlots> upload{};
     std::uint32_t pitch = 0;
     Texture frame; // decoded RGBA8 frame
     bool has_frame = false;
     double position = 0.0;
-    rhi::Device* device = nullptr;
+    GpuContext* gpu = nullptr;
 
     ~Video() {
-        if (device) {
-            for (auto& u : upload) device->defer_release(u);
+        if (gpu) {
+            for (auto& u : upload) gpu->destroy(u);
         }
     }
 };
@@ -48,16 +48,16 @@ struct NodeRuntime::Deck {
 
 struct NodeRuntime::TextState {
     std::unique_ptr<media::TextRasterizer> raster;
-    std::array<ComPtr<ID3D12Resource>, media::TextRasterizer::kSlots> upload{};
+    std::array<UploadBuffer, media::TextRasterizer::kSlots> upload{};
     std::uint32_t pitch = 0;
     Texture image; // BGRA8 glyph coverage
     media::TextStyle requested;
     bool has_request = false;
     bool has_image = false;
-    rhi::Device* device = nullptr;
+    GpuContext* gpu = nullptr;
     ~TextState() {
-        if (device) {
-            for (auto& u : upload) device->defer_release(u);
+        if (gpu) {
+            for (auto& u : upload) gpu->destroy(u);
         }
     }
 };
@@ -183,7 +183,7 @@ void GraphRuntime::integrate_phases(std::vector<NodeRuntime::Phase>& phases, doc
     }
 }
 
-void GraphRuntime::execute(ID3D12GraphicsCommandList* cmd, const doc::Document& d, const FrameInputs& in) {
+void GraphRuntime::execute(CommandList* cmd, const doc::Document& d, const FrameInputs& in) {
     output_ = &gpu_.black();
     for (const graph::PlanStep& s : plan_.steps) {
         const doc::Node* n = d.find_node(s.node);
@@ -223,7 +223,7 @@ void GraphRuntime::execute(ID3D12GraphicsCommandList* cmd, const doc::Document& 
     }
 }
 
-void GraphRuntime::run_shader_node(ID3D12GraphicsCommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
+void GraphRuntime::run_shader_node(CommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
                                    const FrameInputs& in) {
     const fs::path path = shader_path_for(d, n);
     if (path.empty()) {
@@ -299,7 +299,7 @@ void GraphRuntime::run_shader_node(ID3D12GraphicsCommandList* cmd, const doc::Do
     if (on < 1.0f && rt.result) mix_wet(cmd, rt, inputs[0] ? *inputs[0] : gpu_.black(), on, d.settings.width, d.settings.height);
 }
 
-void GraphRuntime::mix_wet(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const Texture& dry, float amount, std::uint32_t w, std::uint32_t h) {
+void GraphRuntime::mix_wet(CommandList* cmd, NodeRuntime& rt, const Texture& dry, float amount, std::uint32_t w, std::uint32_t h) {
     const ShaderLibrary::Entry& mix = shaders_.get(wet_mix_path_);
     if (!mix.pso) {
         if (!mix.error.empty()) rt.error = "wet_mix.hlsl: " + mix.error;
@@ -315,11 +315,11 @@ void GraphRuntime::mix_wet(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, cons
     packed[0] = amount;
     std::memcpy(c.params, packed.data(), sizeof(c.params));
     const Texture* wet = rt.result;
-    gpu_.transition(cmd, const_cast<Texture&>(dry), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    gpu_.transition(cmd, const_cast<Texture&>(*wet), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    gpu_.transition(cmd, rt.wet, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    gpu_.use(cmd, const_cast<Texture&>(dry), Access::PixelRead);
+    gpu_.use(cmd, const_cast<Texture&>(*wet), Access::PixelRead);
+    gpu_.use(cmd, rt.wet, Access::RenderTarget);
     std::array<const Texture*, kTableSize> table{&dry, wet};
-    gpu_.draw_fullscreen(cmd, mix.pso.Get(), gpu_.rtv(rt.wet), w, h, gpu_.upload_constants(c), gpu_.bind_table(table));
+    gpu_.draw_fullscreen(cmd, mix.pso, rt.wet, c, table);
     rt.result = &rt.wet;
 }
 
@@ -353,9 +353,9 @@ float param_value(const doc::ParamMap& p, const char* key, float def) {
 }
 } // namespace
 
-void GraphRuntime::run_particles(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
-                                 const std::array<const Texture*, graph::kMaxInputs>& inputs, const FrameInputs& in,
-                                 std::uint32_t w, std::uint32_t h) {
+void GraphRuntime::run_particles(CommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
+                                 const std::array<const Texture*, graph::kMaxInputs>& inputs, const FrameInputs& in, std::uint32_t w,
+                                 std::uint32_t h) {
     if (!shader.compute_pso) return;
     constexpr std::uint32_t kStride = 32; // struct Particle in particles.hlsl
     const auto count = static_cast<std::uint32_t>(std::clamp(param_value(rt.resolved, "count", 65536.0f), 256.0f, 1048576.0f));
@@ -363,51 +363,33 @@ void GraphRuntime::run_particles(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt
         gpu_.destroy(rt.particles);
         rt.particles = gpu_.create_structured(count, kStride, L"vjjjj.particles");
         if (!rt.particles.valid()) return;
-        // A fresh buffer is zero-filled by D3D12 for committed resources: every particle starts dead.
+        // A fresh buffer is zero-filled (D3D12 committed resources, Metal private buffers cleared
+        // on creation): every particle starts dead.
     }
     gpu_.ensure_target(rt.out, w, h, kCanvasFormat, L"vjjjj.node.out");
     PassConstants c;
     fill_constants(c, rt, shader.meta, in, w, h);
-    const D3D12_GPU_VIRTUAL_ADDRESS cb = gpu_.upload_constants(c);
-    std::array<const Texture*, kTableSize> table{};
+    TextureTable table{};
     for (std::size_t i = 0; i < inputs.size(); ++i) {
         table[i] = inputs[i];
-        if (inputs[i]) gpu_.transition(cmd, const_cast<Texture&>(*inputs[i]), D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+        if (inputs[i]) gpu_.use(cmd, const_cast<Texture&>(*inputs[i]), Access::AnyRead);
     }
 
-    ID3D12DescriptorHeap* heaps[] = {gpu_.shader_heap()};
-    cmd->SetDescriptorHeaps(1, heaps);
     // Simulate.
-    gpu_.transition(cmd, rt.particles, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    cmd->SetComputeRootSignature(gpu_.root_signature_ex());
-    cmd->SetPipelineState(shader.compute_pso.Get());
-    cmd->SetComputeRootConstantBufferView(0, cb);
-    cmd->SetComputeRootDescriptorTable(1, gpu_.bind_srvs_ex(table));
-    cmd->SetComputeRootDescriptorTable(2, gpu_.bind_uav(rt.particles));
-    cmd->Dispatch((count + 255) / 256, 1, 1);
+    gpu_.use(cmd, rt.particles, Access::UnorderedAccess);
+    gpu_.dispatch(cmd, shader.compute_pso, c, table, rt.particles, (count + 255) / 256, 1);
 
     // Draw additively into the node's output.
-    gpu_.transition(cmd, rt.particles, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    gpu_.transition(cmd, rt.out, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    gpu_.use(cmd, rt.particles, Access::NonPixelRead);
+    gpu_.use(cmd, rt.out, Access::RenderTarget);
     const float zero[4] = {0, 0, 0, 0};
-    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = gpu_.rtv(rt.out);
-    cmd->ClearRenderTargetView(rtv, zero, 0, nullptr);
+    gpu_.clear(cmd, rt.out, zero);
     rt.out.needs_clear = false;
-    cmd->SetGraphicsRootSignature(gpu_.root_signature_ex());
-    cmd->SetPipelineState(shader.pso.Get());
-    cmd->SetGraphicsRootConstantBufferView(0, cb);
-    cmd->SetGraphicsRootDescriptorTable(1, gpu_.bind_srvs_ex(table, &rt.particles));
-    cmd->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
-    const D3D12_VIEWPORT vp{0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
-    const D3D12_RECT sc{0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};
-    cmd->RSSetViewports(1, &vp);
-    cmd->RSSetScissorRects(1, &sc);
-    cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    cmd->DrawInstanced(6, count, 0, 0);
+    gpu_.draw_instanced(cmd, shader.pso, rt.out, nullptr, c, table, &rt.particles, 6, count);
     rt.result = &rt.out;
 }
 
-void GraphRuntime::run_mesh(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
+void GraphRuntime::run_mesh(CommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
                             const std::array<const Texture*, graph::kMaxInputs>& inputs, const FrameInputs& in,
                             std::uint32_t w, std::uint32_t h) {
     gpu_.ensure_target(rt.out, w, h, kCanvasFormat, L"vjjjj.node.out");
@@ -418,11 +400,10 @@ void GraphRuntime::run_mesh(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, con
     }
     PassConstants c;
     fill_constants(c, rt, shader.meta, in, w, h);
-    const D3D12_GPU_VIRTUAL_ADDRESS cb = gpu_.upload_constants(c);
-    std::array<const Texture*, kTableSize> table{};
+    TextureTable table{};
     for (std::size_t i = 0; i < inputs.size(); ++i) {
         table[i] = inputs[i];
-        if (inputs[i]) gpu_.transition(cmd, const_cast<Texture&>(*inputs[i]), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        if (inputs[i]) gpu_.use(cmd, const_cast<Texture&>(*inputs[i]), Access::PixelRead);
     }
     const auto segs = static_cast<std::uint32_t>(std::clamp(param_value(rt.resolved, "segments", 64.0f), 4.0f, 256.0f) + 0.5f);
     const auto grid = static_cast<std::uint32_t>(std::clamp(param_value(rt.resolved, "grid", 1.0f), 1.0f, 24.0f) + 0.5f);
@@ -434,29 +415,15 @@ void GraphRuntime::run_mesh(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, con
         bg[2] *= bg[3];
     }
 
-    gpu_.transition(cmd, rt.out, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = gpu_.rtv(rt.out);
-    const D3D12_CPU_DESCRIPTOR_HANDLE dsv = gpu_.dsv(rt.depth);
-    cmd->ClearRenderTargetView(rtv, bg.data(), 0, nullptr);
-    cmd->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+    gpu_.use(cmd, rt.out, Access::RenderTarget);
+    gpu_.clear(cmd, rt.out, bg.data());
+    gpu_.clear_depth(cmd, rt.depth);
     rt.out.needs_clear = false;
-    ID3D12DescriptorHeap* heaps[] = {gpu_.shader_heap()};
-    cmd->SetDescriptorHeaps(1, heaps);
-    cmd->SetGraphicsRootSignature(gpu_.root_signature_ex());
-    cmd->SetPipelineState(shader.pso.Get());
-    cmd->SetGraphicsRootConstantBufferView(0, cb);
-    cmd->SetGraphicsRootDescriptorTable(1, gpu_.bind_srvs_ex(table));
-    cmd->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
-    const D3D12_VIEWPORT vp{0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
-    const D3D12_RECT sc{0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};
-    cmd->RSSetViewports(1, &vp);
-    cmd->RSSetScissorRects(1, &sc);
-    cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    cmd->DrawInstanced(segs * segs * 6, grid * grid, 0, 0);
+    gpu_.draw_instanced(cmd, shader.pso, rt.out, &rt.depth, c, table, nullptr, segs * segs * 6, grid * grid);
     rt.result = &rt.out;
 }
 
-void GraphRuntime::write_history(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const graph::ShaderMeta& meta, const Texture* input,
+void GraphRuntime::write_history(CommandList* cmd, NodeRuntime& rt, const graph::ShaderMeta& meta, const Texture* input,
                                  const FrameInputs& in, std::uint32_t w, std::uint32_t h) {
     const ShaderLibrary::Entry& wr = shaders_.get(registry_.shader_dir() / "builtin" / "history_write.hlsl");
     if (!wr.pso) return;
@@ -465,7 +432,7 @@ void GraphRuntime::write_history(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt
     const int rows = (n + cols - 1) / cols;
     const auto tw = std::max<std::uint32_t>(16, static_cast<std::uint32_t>(std::lround(w * meta.history_scale)));
     const auto th = std::max<std::uint32_t>(16, static_cast<std::uint32_t>(std::lround(h * meta.history_scale)));
-    if (gpu_.ensure_target(rt.history, tw * cols, th * rows, DXGI_FORMAT_R8G8B8A8_UNORM, L"vjjjj.node.history")) {
+    if (gpu_.ensure_target(rt.history, tw * cols, th * rows, kRgba8Format, L"vjjjj.node.history")) {
         rt.history_head = -1;
         rt.history_filled = 0;
         rt.history_tick = -1;
@@ -483,17 +450,17 @@ void GraphRuntime::write_history(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt
     c.res[2] = 1.0f / static_cast<float>(tw);
     c.res[3] = 1.0f / static_cast<float>(th);
     c.misc[1] = static_cast<float>(in.frame);
-    std::array<const Texture*, kTableSize> table{};
+    TextureTable table{};
     table[0] = input ? input : &gpu_.black();
-    gpu_.transition(cmd, const_cast<Texture&>(*table[0]), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    gpu_.transition(cmd, rt.history, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    gpu_.use(cmd, const_cast<Texture&>(*table[0]), Access::PixelRead);
+    gpu_.use(cmd, rt.history, Access::RenderTarget);
     const auto x = static_cast<std::uint32_t>(rt.history_head % cols) * tw;
     const auto y = static_cast<std::uint32_t>(rt.history_head / cols) * th;
-    gpu_.draw_fullscreen_rect(cmd, wr.pso.Get(), gpu_.rtv(rt.history), x, y, tw, th, gpu_.upload_constants(c), gpu_.bind_table(table));
+    gpu_.draw_fullscreen_rect(cmd, wr.pso, rt.history, x, y, tw, th, c, table);
     rt.history.needs_clear = false;
 }
 
-void GraphRuntime::run_compute2d(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
+void GraphRuntime::run_compute2d(CommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
                                  const std::array<const Texture*, graph::kMaxInputs>& inputs, const FrameInputs& in,
                                  std::uint32_t w, std::uint32_t h) {
     if (!shader.compute_pso) return;
@@ -506,44 +473,25 @@ void GraphRuntime::run_compute2d(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt
     gpu_.ensure_target(rt.out, w, h, kCanvasFormat, L"vjjjj.node.out");
     PassConstants c;
     fill_constants(c, rt, shader.meta, in, w, h);
-    const D3D12_GPU_VIRTUAL_ADDRESS cb = gpu_.upload_constants(c);
-    std::array<const Texture*, kTableSize> table{};
+    TextureTable table{};
     for (std::size_t i = 0; i < inputs.size(); ++i) {
         table[i] = inputs[i];
-        if (inputs[i]) gpu_.transition(cmd, const_cast<Texture&>(*inputs[i]), D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+        if (inputs[i]) gpu_.use(cmd, const_cast<Texture&>(*inputs[i]), Access::AnyRead);
     }
-    ID3D12DescriptorHeap* heaps[] = {gpu_.shader_heap()};
-    cmd->SetDescriptorHeaps(1, heaps);
-    gpu_.transition(cmd, rt.particles, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    cmd->SetComputeRootSignature(gpu_.root_signature_ex());
-    cmd->SetPipelineState(shader.compute_pso.Get());
-    cmd->SetComputeRootConstantBufferView(0, cb);
-    cmd->SetComputeRootDescriptorTable(1, gpu_.bind_srvs_ex(table));
-    cmd->SetComputeRootDescriptorTable(2, gpu_.bind_uav(rt.particles));
+    gpu_.use(cmd, rt.particles, Access::UnorderedAccess);
     const std::uint32_t lines = std::max(w, h);
-    cmd->Dispatch((lines + 2047) / 2048, lines, 1);
+    gpu_.dispatch(cmd, shader.compute_pso, c, table, rt.particles, (lines + 2047) / 2048, lines);
 
-    gpu_.transition(cmd, rt.particles, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    gpu_.transition(cmd, rt.out, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = gpu_.rtv(rt.out);
+    gpu_.use(cmd, rt.particles, Access::PixelRead);
+    gpu_.use(cmd, rt.out, Access::RenderTarget);
     rt.out.needs_clear = false;
-    cmd->SetGraphicsRootSignature(gpu_.root_signature_ex());
-    cmd->SetPipelineState(shader.pso.Get());
-    cmd->SetGraphicsRootConstantBufferView(0, cb);
-    cmd->SetGraphicsRootDescriptorTable(1, gpu_.bind_srvs_ex(table, &rt.particles));
-    cmd->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
-    const D3D12_VIEWPORT vp{0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
-    const D3D12_RECT sc{0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};
-    cmd->RSSetViewports(1, &vp);
-    cmd->RSSetScissorRects(1, &sc);
-    cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    cmd->DrawInstanced(3, 1, 0, 0);
+    gpu_.draw_instanced(cmd, shader.pso, rt.out, nullptr, c, table, &rt.particles, 3, 1);
     rt.result = &rt.out;
 }
 
 // Simulation effects (ADR-046): `steps` simulation passes ping-pong between rt.state and rt.prev,
 // then the display pass draws the picture from the newest state.
-void GraphRuntime::run_state(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
+void GraphRuntime::run_state(CommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
                              const std::array<const Texture*, graph::kMaxInputs>& inputs, const FrameInputs& in, std::uint32_t w,
                              std::uint32_t h) {
     const graph::ShaderMeta& meta = shader.meta;
@@ -555,8 +503,8 @@ void GraphRuntime::run_state(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, co
     for (Texture* t : {&rt.state, &rt.prev}) {
         if (!t->needs_clear) continue;
         const float zero[4] = {0, 0, 0, 0};
-        gpu_.transition(cmd, *t, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        cmd->ClearRenderTargetView(gpu_.rtv(*t), zero, 0, nullptr);
+        gpu_.use(cmd, *t, Access::RenderTarget);
+        gpu_.clear(cmd, *t, zero);
         t->needs_clear = false;
     }
     // Steps per 1/60 s of engine time, so the simulation runs at the same speed at any frame rate
@@ -572,9 +520,9 @@ void GraphRuntime::run_state(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, co
         }
     }
     for (std::size_t i = 0; i < inputs.size(); ++i) {
-        if (inputs[i]) gpu_.transition(cmd, const_cast<Texture&>(*inputs[i]), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        if (inputs[i]) gpu_.use(cmd, const_cast<Texture&>(*inputs[i]), Access::PixelRead);
     }
-    std::array<const Texture*, kTableSize> table{};
+    TextureTable table{};
     for (std::size_t i = 0; i < inputs.size(); ++i) table[i] = inputs[i];
     PassConstants c;
     fill_constants(c, rt, meta, in, sw, sh);
@@ -582,26 +530,26 @@ void GraphRuntime::run_state(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, co
         c.misc[0] = static_cast<float>(s);
         c.misc[2] = 0.0f;
         table[6] = &rt.state;
-        gpu_.transition(cmd, rt.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        gpu_.transition(cmd, rt.prev, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        gpu_.draw_fullscreen(cmd, shader.pso.Get(), gpu_.rtv(rt.prev), sw, sh, gpu_.upload_constants(c), gpu_.bind_table(table));
+        gpu_.use(cmd, rt.state, Access::PixelRead);
+        gpu_.use(cmd, rt.prev, Access::RenderTarget);
+        gpu_.draw_fullscreen(cmd, shader.pso, rt.prev, c, table);
         std::swap(rt.state, rt.prev);
     }
     fill_constants(c, rt, meta, in, w, h);
     c.misc[2] = 1.0f;
     table[6] = &rt.state;
-    gpu_.transition(cmd, rt.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    gpu_.transition(cmd, rt.out, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    gpu_.draw_fullscreen(cmd, shader.pso.Get(), gpu_.rtv(rt.out), w, h, gpu_.upload_constants(c), gpu_.bind_table(table));
+    gpu_.use(cmd, rt.state, Access::PixelRead);
+    gpu_.use(cmd, rt.out, Access::RenderTarget);
+    gpu_.draw_fullscreen(cmd, shader.pso, rt.out, c, table);
     rt.out.needs_clear = false;
     rt.result = &rt.out;
 }
 
-void GraphRuntime::render_passes(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
+void GraphRuntime::render_passes(CommandList* cmd, NodeRuntime& rt, const ShaderLibrary::Entry& shader,
                                  const std::array<const Texture*, graph::kMaxInputs>& inputs, const FrameInputs& in,
                                  std::uint32_t w, std::uint32_t h) {
     const graph::ShaderMeta& meta = shader.meta;
-    const DXGI_FORMAT fmt = meta.rgba8 ? DXGI_FORMAT_R8G8B8A8_UNORM : kCanvasFormat;
+    const TextureFormat fmt = meta.rgba8 ? kRgba8Format : kCanvasFormat;
     if (meta.feedback) {
         std::swap(rt.out, rt.prev); // prev now holds last frame's output
         gpu_.ensure_target(rt.prev, w, h, fmt, L"vjjjj.node.prev");
@@ -613,8 +561,8 @@ void GraphRuntime::render_passes(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt
     auto clear_if_new = [&](Texture& t) {
         if (!t.needs_clear) return;
         const float zero[4] = {0, 0, 0, 0};
-        gpu_.transition(cmd, t, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        cmd->ClearRenderTargetView(gpu_.rtv(t), zero, 0, nullptr);
+        gpu_.use(cmd, t, Access::RenderTarget);
+        gpu_.clear(cmd, t, zero);
         t.needs_clear = false;
     };
     clear_if_new(rt.prev);
@@ -646,28 +594,28 @@ void GraphRuntime::render_passes(ID3D12GraphicsCommandList* cmd, NodeRuntime& rt
     std::memcpy(c.params, packed.data(), sizeof(c.params));
 
     for (std::size_t i = 0; i < inputs.size(); ++i) {
-        if (inputs[i]) gpu_.transition(cmd, const_cast<Texture&>(*inputs[i]), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        if (inputs[i]) gpu_.use(cmd, const_cast<Texture&>(*inputs[i]), Access::PixelRead);
     }
-    if (meta.feedback) gpu_.transition(cmd, rt.prev, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    if (history) gpu_.transition(cmd, rt.history, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    if (meta.feedback) gpu_.use(cmd, rt.prev, Access::PixelRead);
+    if (history) gpu_.use(cmd, rt.history, Access::PixelRead);
 
     const Texture* pass_in = nullptr;
     for (int p = 0; p < meta.passes; ++p) {
         Texture& target = p == meta.passes - 1 ? rt.out : rt.pass_tmp[p % 2];
         c.misc[0] = static_cast<float>(p);
-        std::array<const Texture*, kTableSize> table{};
+        TextureTable table{};
         for (std::size_t i = 0; i < inputs.size(); ++i) table[i] = inputs[i];
         table[6] = meta.feedback ? &rt.prev : (history ? &rt.history : nullptr);
         table[7] = pass_in;
-        if (pass_in) gpu_.transition(cmd, const_cast<Texture&>(*pass_in), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        gpu_.transition(cmd, target, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        gpu_.draw_fullscreen(cmd, shader.pso.Get(), gpu_.rtv(target), w, h, gpu_.upload_constants(c), gpu_.bind_table(table));
+        if (pass_in) gpu_.use(cmd, const_cast<Texture&>(*pass_in), Access::PixelRead);
+        gpu_.use(cmd, target, Access::RenderTarget);
+        gpu_.draw_fullscreen(cmd, shader.pso, target, c, table);
         pass_in = &target;
     }
     rt.result = &rt.out;
 }
 
-void GraphRuntime::run_video_node(ID3D12GraphicsCommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
+void GraphRuntime::run_video_node(CommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
                                   const FrameInputs& in) {
     const graph::NodeTypeDesc* desc = registry_.find(n.type);
     resolve_params(n, desc->meta, rt.resolved);
@@ -680,13 +628,13 @@ void GraphRuntime::run_video_node(ID3D12GraphicsCommandList* cmd, const doc::Doc
 
     if (!rt.video) {
         rt.video = std::make_unique<NodeRuntime::Video>();
-        rt.video->device = &gpu_.device();
+        rt.video->gpu = &gpu_;
     }
     NodeRuntime::Video& v = *rt.video;
     if (path != v.path) {
         // Replace the decoder without waiting for the old thread: it is retired and joined later.
         auto fresh = std::make_unique<NodeRuntime::Video>();
-        fresh->device = &gpu_.device();
+        fresh->gpu = &gpu_;
         fresh->path = path;
         if (!path.empty()) fresh->decoder = std::make_unique<media::VideoDecoder>(path);
         if (v.decoder) v.decoder->request_stop();
@@ -711,27 +659,16 @@ void GraphRuntime::run_video_node(ID3D12GraphicsCommandList* cmd, const doc::Doc
         const media::VideoInfo& info = dec.info();
         vid.pitch = (static_cast<std::uint32_t>(info.width) * 4 + 255) & ~255u;
         std::array<media::FrameSlot, media::VideoDecoder::kSlots> slots{};
-        D3D12_HEAP_PROPERTIES hp{.Type = D3D12_HEAP_TYPE_UPLOAD};
-        D3D12_RESOURCE_DESC bd{};
-        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        bd.Width = static_cast<UINT64>(vid.pitch) * info.height;
-        bd.Height = 1;
-        bd.DepthOrArraySize = 1;
-        bd.MipLevels = 1;
-        bd.SampleDesc.Count = 1;
-        bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         for (int i = 0; i < media::VideoDecoder::kSlots; ++i) {
-            if (FAILED(gpu_.device().d3d()->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ,
-                                                                    nullptr, IID_PPV_ARGS(&vid.upload[i])))) {
+            vid.upload[i] = gpu_.create_upload(static_cast<std::uint32_t>(info.width), static_cast<std::uint32_t>(info.height), kRgba8Format, L"vjjjj.video.upload");
+            if (!vid.upload[i].valid()) {
                 rt.error = "cannot allocate video upload buffers";
                 return;
             }
-            void* p = nullptr;
-            vid.upload[i]->Map(0, nullptr, &p);
-            slots[i] = {static_cast<std::uint8_t*>(p), vid.pitch};
+            slots[i] = {vid.upload[i].data, vid.upload[i].pitch};
         }
         vid.frame = gpu_.create_sampled(static_cast<std::uint32_t>(info.width), static_cast<std::uint32_t>(info.height),
-                                        DXGI_FORMAT_R8G8B8A8_UNORM, L"vjjjj.video.frame");
+                                        kRgba8Format, L"vjjjj.video.frame");
         rhi::Device* device = &gpu_.device();
         dec.attach_buffers(slots, [device] { return device->completed_value(); });
     }
@@ -742,13 +679,8 @@ void GraphRuntime::run_video_node(ID3D12GraphicsCommandList* cmd, const doc::Doc
     dec.set_loop(rt.resolved["loop"].v[0] > 0.5f);
     dec.set_consumer_time(vid.position);
     if (auto slot = dec.pick(vid.position)) {
-        gpu_.transition(cmd, vid.frame, D3D12_RESOURCE_STATE_COPY_DEST);
-        D3D12_TEXTURE_COPY_LOCATION dst{.pResource = vid.frame.res.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-        dst.SubresourceIndex = 0;
-        D3D12_TEXTURE_COPY_LOCATION src{.pResource = vid.upload[*slot].Get(), .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
-        src.PlacedFootprint.Offset = 0;
-        src.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, vid.frame.width, vid.frame.height, 1, vid.pitch};
-        cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        gpu_.use(cmd, vid.frame, Access::CopyDest);
+        gpu_.copy_to_texture(cmd, vid.upload[*slot], vid.frame);
         dec.release_after(*slot, gpu_.device().next_signal_value());
         vid.has_frame = true;
     }
@@ -768,7 +700,7 @@ void GraphRuntime::run_video_node(ID3D12GraphicsCommandList* cmd, const doc::Doc
     std::swap(rt.resolved, fit_params);
 }
 
-void GraphRuntime::run_text_node(ID3D12GraphicsCommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
+void GraphRuntime::run_text_node(CommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
                                  const FrameInputs& in) {
     const graph::NodeTypeDesc* desc = registry_.find(n.type);
     resolve_params(n, desc->meta, rt.resolved);
@@ -781,29 +713,18 @@ void GraphRuntime::run_text_node(ID3D12GraphicsCommandList* cmd, const doc::Docu
     if (!rt.text || rt.text->image.width != w || rt.text->image.height != h) {
         if (rt.text) retire_text(rt);
         auto t = std::make_unique<NodeRuntime::TextState>();
-        t->device = &gpu_.device();
+        t->gpu = &gpu_;
         t->pitch = (w * 4 + 255) & ~255u;
         std::array<media::TextRasterizer::Slot, media::TextRasterizer::kSlots> slots{};
-        D3D12_HEAP_PROPERTIES hp{.Type = D3D12_HEAP_TYPE_UPLOAD};
-        D3D12_RESOURCE_DESC bd{};
-        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        bd.Width = static_cast<UINT64>(t->pitch) * h;
-        bd.Height = 1;
-        bd.DepthOrArraySize = 1;
-        bd.MipLevels = 1;
-        bd.SampleDesc.Count = 1;
-        bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         for (int i = 0; i < media::TextRasterizer::kSlots; ++i) {
-            if (FAILED(gpu_.device().d3d()->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ,
-                                                                    nullptr, IID_PPV_ARGS(&t->upload[i])))) {
+            t->upload[i] = gpu_.create_upload(w, h, kBgra8Format, L"vjjjj.text.upload");
+            if (!t->upload[i].valid()) {
                 rt.error = "cannot allocate text upload buffers";
                 return;
             }
-            void* p = nullptr;
-            t->upload[i]->Map(0, nullptr, &p);
-            slots[i] = {static_cast<std::uint8_t*>(p), t->pitch};
+            slots[i] = {t->upload[i].data, t->upload[i].pitch};
         }
-        t->image = gpu_.create_sampled(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, L"vjjjj.text.image");
+        t->image = gpu_.create_sampled(w, h, kBgra8Format, L"vjjjj.text.image");
         rhi::Device* device = &gpu_.device();
         t->raster = std::make_unique<media::TextRasterizer>(w, h, slots, [device] { return device->completed_value(); });
         rt.text = std::move(t);
@@ -824,13 +745,8 @@ void GraphRuntime::run_text_node(ID3D12GraphicsCommandList* cmd, const doc::Docu
         }
     }
     if (auto slot = ts.raster->take()) {
-        gpu_.transition(cmd, ts.image, D3D12_RESOURCE_STATE_COPY_DEST);
-        D3D12_TEXTURE_COPY_LOCATION dst{.pResource = ts.image.res.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-        dst.SubresourceIndex = 0;
-        D3D12_TEXTURE_COPY_LOCATION src{.pResource = ts.upload[*slot].Get(), .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
-        src.PlacedFootprint.Offset = 0;
-        src.PlacedFootprint.Footprint = {DXGI_FORMAT_B8G8R8A8_UNORM, w, h, 1, ts.pitch};
-        cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        gpu_.use(cmd, ts.image, Access::CopyDest);
+        gpu_.copy_to_texture(cmd, ts.upload[*slot], ts.image);
         ts.raster->release_after(*slot, gpu_.device().next_signal_value());
         ts.has_image = true;
     }
@@ -861,7 +777,7 @@ void GraphRuntime::retire_video(std::unique_ptr<NodeRuntime::Video> v) {
     retired_videos_.push_back(std::move(v));
 }
 
-bool GraphRuntime::pump_video(ID3D12GraphicsCommandList* cmd, NodeRuntime::Video& vid, std::string& error) {
+bool GraphRuntime::pump_video(CommandList* cmd, NodeRuntime::Video& vid, std::string& error) {
     if (!vid.decoder) return false;
     media::VideoDecoder& dec = *vid.decoder;
     const auto st = dec.state();
@@ -874,46 +790,30 @@ bool GraphRuntime::pump_video(ID3D12GraphicsCommandList* cmd, NodeRuntime::Video
         const media::VideoInfo& info = dec.info();
         vid.pitch = (static_cast<std::uint32_t>(info.width) * 4 + 255) & ~255u;
         std::array<media::FrameSlot, media::VideoDecoder::kSlots> slots{};
-        D3D12_HEAP_PROPERTIES hp{.Type = D3D12_HEAP_TYPE_UPLOAD};
-        D3D12_RESOURCE_DESC bd{};
-        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        bd.Width = static_cast<UINT64>(vid.pitch) * info.height;
-        bd.Height = 1;
-        bd.DepthOrArraySize = 1;
-        bd.MipLevels = 1;
-        bd.SampleDesc.Count = 1;
-        bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         for (int i = 0; i < media::VideoDecoder::kSlots; ++i) {
-            if (FAILED(gpu_.device().d3d()->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ,
-                                                                    nullptr, IID_PPV_ARGS(&vid.upload[i])))) {
+            vid.upload[i] = gpu_.create_upload(static_cast<std::uint32_t>(info.width), static_cast<std::uint32_t>(info.height), kRgba8Format, L"vjjjj.video.upload");
+            if (!vid.upload[i].valid()) {
                 error = "cannot allocate video upload buffers";
                 return false;
             }
-            void* p = nullptr;
-            vid.upload[i]->Map(0, nullptr, &p);
-            slots[i] = {static_cast<std::uint8_t*>(p), vid.pitch};
+            slots[i] = {vid.upload[i].data, vid.upload[i].pitch};
         }
         vid.frame = gpu_.create_sampled(static_cast<std::uint32_t>(info.width), static_cast<std::uint32_t>(info.height),
-                                        DXGI_FORMAT_R8G8B8A8_UNORM, L"vjjjj.video.frame");
+                                        kRgba8Format, L"vjjjj.video.frame");
         rhi::Device* device = &gpu_.device();
         dec.attach_buffers(slots, [device] { return device->completed_value(); });
     }
     dec.set_consumer_time(vid.position);
     if (auto slot = dec.pick(vid.position)) {
-        gpu_.transition(cmd, vid.frame, D3D12_RESOURCE_STATE_COPY_DEST);
-        D3D12_TEXTURE_COPY_LOCATION dst{.pResource = vid.frame.res.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-        dst.SubresourceIndex = 0;
-        D3D12_TEXTURE_COPY_LOCATION src{.pResource = vid.upload[*slot].Get(), .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
-        src.PlacedFootprint.Offset = 0;
-        src.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, vid.frame.width, vid.frame.height, 1, vid.pitch};
-        cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        gpu_.use(cmd, vid.frame, Access::CopyDest);
+        gpu_.copy_to_texture(cmd, vid.upload[*slot], vid.frame);
         dec.release_after(*slot, gpu_.device().next_signal_value());
         vid.has_frame = true;
     }
     return true;
 }
 
-void GraphRuntime::run_deck_node(ID3D12GraphicsCommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
+void GraphRuntime::run_deck_node(CommandList* cmd, const doc::Document& d, NodeRuntime& rt, const doc::Node& n,
                                  const FrameInputs& in) {
     const graph::NodeTypeDesc* desc = registry_.find(n.type);
     resolve_params(n, desc->meta, rt.resolved);
@@ -944,7 +844,7 @@ void GraphRuntime::run_deck_node(ID3D12GraphicsCommandList* cmd, const doc::Docu
     if (target >= 0 && (target != pending_index || target_path != pending_path || retrigger) && target_path != deck.failed) {
         retire_video(std::move(deck.next));
         auto v = std::make_unique<NodeRuntime::Video>();
-        v->device = &gpu_.device();
+        v->gpu = &gpu_;
         v->path = target_path;
         v->decoder = std::make_unique<media::VideoDecoder>(target_path);
         deck.next = std::move(v);

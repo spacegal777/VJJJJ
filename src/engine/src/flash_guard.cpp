@@ -81,41 +81,29 @@ void FlashCounter::reset() {
 
 FlashGuard::FlashGuard(GpuContext& gpu, ShaderLibrary& shaders, std::filesystem::path probe_shader, std::filesystem::path limit_shader)
     : gpu_(gpu), shaders_(shaders), probe_shader_(std::move(probe_shader)), limit_shader_(std::move(limit_shader)) {
-    pitch_ = (kProbe * 8 + 255) & ~255u; // RGBA16F row, aligned
-    D3D12_HEAP_PROPERTIES hp{.Type = D3D12_HEAP_TYPE_READBACK};
-    D3D12_RESOURCE_DESC bd{};
-    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    bd.Width = static_cast<UINT64>(pitch_) * kProbe;
-    bd.Height = bd.DepthOrArraySize = bd.MipLevels = 1;
-    bd.SampleDesc.Count = 1;
-    bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     for (Slot& s : slots_) {
-        if (FAILED(gpu_.device().d3d()->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                                                IID_PPV_ARGS(&s.buffer)))) {
-            VJ_LOG_WARN("flash guard: readback buffer creation failed; analysis disabled");
-            s.buffer.Reset();
-        }
+        s.buffer = gpu_.create_readback(kProbe, kProbe, kCanvasFormat, L"vjjjj.flash.readback");
+        if (!s.buffer.valid()) VJ_LOG_WARN("flash guard: readback buffer creation failed; analysis disabled");
     }
 }
 
 FlashGuard::~FlashGuard() {
     gpu_.destroy(probe_);
+    for (Slot& s : slots_) gpu_.destroy(s.buffer);
     for (Texture& t : limited_) gpu_.destroy(t);
 }
 
 void FlashGuard::read_back(std::uint64_t frame) {
     for (Slot& s : slots_) {
-        if (!s.pending || !s.buffer || frame < s.frame + kSlots - 1) continue;
-        void* p = nullptr;
-        const D3D12_RANGE range{0, static_cast<SIZE_T>(pitch_) * kProbe};
-        if (FAILED(s.buffer->Map(0, &range, &p))) continue;
+        if (!s.pending || !s.buffer.valid() || frame < s.frame + kSlots - 1) continue;
+        const std::uint8_t* p = gpu_.map(s.buffer);
+        if (!p) continue;
         double sum = 0.0;
         for (int y = 0; y < kProbe; ++y) {
-            const auto* row = reinterpret_cast<const std::uint16_t*>(static_cast<const std::uint8_t*>(p) + static_cast<std::size_t>(y) * pitch_);
+            const auto* row = reinterpret_cast<const std::uint16_t*>(p + static_cast<std::size_t>(y) * s.buffer.pitch);
             for (int x = 0; x < kProbe; ++x) sum += half_to_float(row[x * 4]); // the probe writes luminance to .r
         }
-        const D3D12_RANGE none{0, 0};
-        s.buffer->Unmap(0, &none);
+        gpu_.unmap(s.buffer);
         s.pending = false;
         const float luma = static_cast<float>(sum / (kProbe * kProbe));
         counter_.add(s.time, luma);
@@ -125,7 +113,7 @@ void FlashGuard::read_back(std::uint64_t frame) {
     }
 }
 
-void FlashGuard::measure(ID3D12GraphicsCommandList* cmd, Texture& out, Mode mode, double time, std::uint64_t frame) {
+void FlashGuard::measure(CommandList* cmd, Texture& out, Mode mode, double time, std::uint64_t frame) {
     if (mode == Mode::Off) {
         state_ = {};
         counter_.reset();
@@ -136,28 +124,23 @@ void FlashGuard::measure(ID3D12GraphicsCommandList* cmd, Texture& out, Mode mode
     const ShaderLibrary::Entry& e = shaders_.get(probe_shader_);
     if (!e.pso || !out.valid()) return;
     Slot& slot = slots_[frame % kSlots];
-    if (!slot.buffer || slot.pending) return;
+    if (!slot.buffer.valid() || slot.pending) return;
     gpu_.ensure_target(probe_, kProbe, kProbe, kCanvasFormat, L"vjjjj.flash.probe");
     PassConstants c{};
     c.res[0] = c.res[1] = static_cast<float>(kProbe);
     c.res[2] = c.res[3] = 1.0f / static_cast<float>(kProbe);
-    gpu_.transition(cmd, out, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    gpu_.transition(cmd, probe_, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    std::array<const Texture*, kTableSize> table{&out};
-    gpu_.draw_fullscreen(cmd, e.pso.Get(), gpu_.rtv(probe_), kProbe, kProbe, gpu_.upload_constants(c), gpu_.bind_table(table));
-    gpu_.transition(cmd, probe_, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    D3D12_TEXTURE_COPY_LOCATION dst{.pResource = slot.buffer.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
-    dst.PlacedFootprint.Offset = 0;
-    dst.PlacedFootprint.Footprint = {kCanvasFormat, kProbe, kProbe, 1, pitch_};
-    D3D12_TEXTURE_COPY_LOCATION src{.pResource = probe_.res.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-    src.SubresourceIndex = 0;
-    cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+gpu_.use(cmd, out, Access::PixelRead);
+gpu_.use(cmd, probe_, Access::RenderTarget);
+const TextureTable table{&out};
+gpu_.draw_fullscreen(cmd, e.pso, probe_, c, table);
+gpu_.use(cmd, probe_, Access::CopySource);
+gpu_.copy_to_readback(cmd, probe_, slot.buffer);
     slot.frame = frame;
     slot.time = time;
     slot.pending = true;
 }
 
-Texture& FlashGuard::limit(ID3D12GraphicsCommandList* cmd, Texture& out, Mode mode, float limit_hz, double delta) {
+Texture& FlashGuard::limit(CommandList* cmd, Texture& out, Mode mode, float limit_hz, double delta) {
     if (mode != Mode::Limit || !out.valid()) {
         history_valid_ = false;
         state_.limiting = false;
@@ -182,11 +165,11 @@ Texture& FlashGuard::limit(ID3D12GraphicsCommandList* cmd, Texture& out, Mode mo
     // keeps a ripple of about 1 / (4 * 3) < 0.1, the flash threshold (FX_LIBRARY.md §6).
     const double tau = 3.0 / std::max(static_cast<double>(limit_hz), 0.5);
     c.params[0] = state_.limiting && history_valid_ ? static_cast<float>(1.0 - std::exp(-delta / tau)) : 1.0f;
-    gpu_.transition(cmd, out, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    gpu_.transition(cmd, prev, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    gpu_.transition(cmd, next, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    std::array<const Texture*, kTableSize> table{&out, &prev};
-    gpu_.draw_fullscreen(cmd, e.pso.Get(), gpu_.rtv(next), out.width, out.height, gpu_.upload_constants(c), gpu_.bind_table(table));
+gpu_.use(cmd, out, Access::PixelRead);
+gpu_.use(cmd, prev, Access::PixelRead);
+gpu_.use(cmd, next, Access::RenderTarget);
+const TextureTable table{&out, &prev};
+gpu_.draw_fullscreen(cmd, e.pso, next, c, table);
     history_valid_ = true;
     current_ = 1 - current_;
     return next;

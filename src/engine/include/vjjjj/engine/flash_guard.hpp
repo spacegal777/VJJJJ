@@ -46,15 +46,15 @@ public:
     FlashGuard(GpuContext& gpu, ShaderLibrary& shaders, std::filesystem::path probe_shader, std::filesystem::path limit_shader);
     ~FlashGuard();
 
-    void measure(ID3D12GraphicsCommandList* cmd, Texture& out, Mode mode, double time, std::uint64_t frame);
-    Texture& limit(ID3D12GraphicsCommandList* cmd, Texture& out, Mode mode, float limit_hz, double delta);
+    void measure(CommandList* cmd, Texture& out, Mode mode, double time, std::uint64_t frame);
+    Texture& limit(CommandList* cmd, Texture& out, Mode mode, float limit_hz, double delta);
     [[nodiscard]] const State& state() const { return state_; }
 
 private:
     static constexpr int kProbe = 8;   // 8x8 averages
     static constexpr int kSlots = 8;   // readback ring; a slot is read kSlots - 1 frames later
     struct Slot {
-        ComPtr<ID3D12Resource> buffer;
+        ReadbackBuffer buffer;
         std::uint64_t frame = 0;
         double time = 0.0;
         bool pending = false;
@@ -66,7 +66,6 @@ private:
     std::filesystem::path probe_shader_, limit_shader_;
     Texture probe_;
     std::array<Slot, kSlots> slots_{};
-    std::uint32_t pitch_ = 0;
     std::array<Texture, 2> limited_{}; // ping-pong: previous limited frame / this frame
     int current_ = 0;
     bool history_valid_ = false;

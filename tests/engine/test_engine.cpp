@@ -1,12 +1,13 @@
 // GPU integration tests for the engine: shader compilation and hot reload, and rendering a graph
-// to an offscreen target with pixel read-back. Run with the D3D12 debug layer.
+// to an offscreen target with pixel read-back. Run with API validation (the D3D12 debug layer,
+// Metal API validation with MTL_DEBUG_LAYER=1).
 #include "vjjjj/control/modulation.hpp"
 #include "vjjjj/doc/commands.hpp"
 #include "vjjjj/engine/flash_guard.hpp"
 #include "vjjjj/engine/gpu_context.hpp"
 #include "vjjjj/engine/graph_runtime.hpp"
 #include "vjjjj/engine/shader_library.hpp"
-#include "vjjjj/rhi/barrier.hpp"
+#include "gpu_harness.hpp"
 
 #include <functional>
 #include <catch2/catch_approx.hpp>
@@ -47,8 +48,7 @@ struct Fixture {
     engine::GpuContext gpu;
     engine::ShaderLibrary shaders;
     graph::NodeRegistry registry;
-    rhi::ComPtr<ID3D12CommandAllocator> alloc;
-    rhi::ComPtr<ID3D12GraphicsCommandList> cmd;
+    std::unique_ptr<test::CommandHarness> commands;
     std::uint64_t frame = 0;
     std::array<float, 4> mean{}; // average colour of the last rendered output
     std::vector<std::array<float, 4>> image; // last rendered output (RGBA16F outputs only)
@@ -59,7 +59,7 @@ struct Fixture {
     double delta = 1.0 / 60.0;   // frame delta passed to the graph
     const control::Modulation* modulation = nullptr; // mappings applied while rendering
     // Optional output stage after the graph (e.g. the flash guard); returns the texture to read.
-    std::function<engine::Texture&(ID3D12GraphicsCommandList*, engine::Texture&)> post;
+    std::function<engine::Texture&(engine::CommandList*, engine::Texture&)> post;
 
     Fixture() {
         auto d = rhi::Device::create({.debug_layer = true});
@@ -67,11 +67,9 @@ struct Fixture {
         device = std::move(*d);
         std::string err;
         REQUIRE(gpu.init(*device, 1, err));
-        REQUIRE(shaders.init(*device, gpu.root_signature(), gpu.root_signature_ex(), err));
+        REQUIRE(shaders.init(*device, gpu, err));
         REQUIRE(registry.load(VJJJJ_TEST_SHADER_DIR).empty());
-        REQUIRE(SUCCEEDED(device->d3d()->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc))));
-        REQUIRE(SUCCEEDED(device->d3d()->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc.Get(), nullptr, IID_PPV_ARGS(&cmd))));
-        cmd->Close();
+        commands = std::make_unique<test::CommandHarness>(*device);
     }
 
     // Waits until every requested shader finished building (or the timeout passes).
@@ -89,9 +87,8 @@ struct Fixture {
 
     // Records one frame of `rt` and returns the RGBA of the output's center pixel.
     std::array<float, 4> render(engine::GraphRuntime& rt, const doc::Document& d) {
-        alloc->Reset();
-        cmd->Reset(alloc.Get(), nullptr);
-        gpu.begin_frame(cmd.Get(), 0);
+        engine::CommandList* cmd = commands->begin();
+        gpu.begin_frame(cmd, 0);
         rt.update(d, {});
         engine::FrameInputs in;
         in.time = time_step * static_cast<double>(frame);
@@ -100,59 +97,47 @@ struct Fixture {
         in.bpm = 120.0f;
         in.frame = frame++;
         in.modulation = modulation;
-        rt.execute(cmd.Get(), d, in);
-        engine::Texture& out = post ? post(cmd.Get(), rt.output()) : rt.output();
+        rt.execute(cmd, d, in);
+        engine::Texture& out = post ? post(cmd, rt.output()) : rt.output();
 
-        D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
-        UINT64 total = 0;
-        const D3D12_RESOURCE_DESC td = out.res->GetDesc();
-        device->d3d()->GetCopyableFootprints(&td, 0, 1, 0, &fp, nullptr, nullptr, &total);
-        D3D12_HEAP_PROPERTIES hp{.Type = D3D12_HEAP_TYPE_READBACK};
-        D3D12_RESOURCE_DESC bd{};
-        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        bd.Width = total;
-        bd.Height = bd.DepthOrArraySize = bd.MipLevels = 1;
-        bd.SampleDesc.Count = 1;
-        bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        rhi::ComPtr<ID3D12Resource> rb;
-        REQUIRE(SUCCEEDED(device->d3d()->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&rb))));
-        gpu.transition(cmd.Get(), out, D3D12_RESOURCE_STATE_COPY_SOURCE);
-        D3D12_TEXTURE_COPY_LOCATION dst{.pResource = rb.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
-        dst.PlacedFootprint = fp;
-        D3D12_TEXTURE_COPY_LOCATION src{.pResource = out.res.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-        src.SubresourceIndex = 0;
-        cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-        REQUIRE(SUCCEEDED(cmd->Close()));
-        ID3D12CommandList* lists[] = {cmd.Get()};
-        device->direct_queue()->ExecuteCommandLists(1, lists);
-        device->wait_idle();
-        device->collect_garbage();
+        engine::ReadbackBuffer rb = gpu.create_readback(out.width, out.height, out.format, L"vjjjj.test.readback");
+        REQUIRE(rb.valid());
+        gpu.use(cmd, out, engine::Access::CopySource);
+        gpu.copy_to_readback(cmd, out, rb);
+        commands->submit_and_wait();
 
-        void* p = nullptr;
-        rb->Map(0, nullptr, &p);
-        const auto* row = static_cast<const std::uint8_t*>(p) + fp.Offset + (td.Height / 2) * fp.Footprint.RowPitch;
+        const std::uint8_t* p = gpu.map(rb);
+        REQUIRE(p != nullptr);
+        const std::uint32_t width = out.width, height = out.height;
+        const auto* row = p + static_cast<std::size_t>(height / 2) * rb.pitch;
         std::array<float, 4> px{};
-        if (td.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
-            const auto* h = reinterpret_cast<const std::uint16_t*>(row) + (td.Width / 2) * 4;
+        if (out.format == engine::kCanvasFormat) {
+            const auto* h = reinterpret_cast<const std::uint16_t*>(row) + (width / 2) * 4;
             for (int i = 0; i < 4; ++i) px[static_cast<std::size_t>(i)] = half_to_float(h[i]);
             mean = {};
-            image.assign(static_cast<std::size_t>(td.Width) * td.Height, {});
-            image_w = static_cast<std::uint32_t>(td.Width);
-            for (UINT y = 0; y < td.Height; ++y) {
-                const auto* r = reinterpret_cast<const std::uint16_t*>(static_cast<const std::uint8_t*>(p) + fp.Offset + y * fp.Footprint.RowPitch);
-                for (UINT64 x = 0; x < td.Width; ++x)
+            image.assign(static_cast<std::size_t>(width) * height, {});
+            image_w = width;
+            for (std::uint32_t y = 0; y < height; ++y) {
+                const auto* r = reinterpret_cast<const std::uint16_t*>(p + static_cast<std::size_t>(y) * rb.pitch);
+                for (std::uint32_t x = 0; x < width; ++x)
                     for (int c = 0; c < 4; ++c) {
                         const float v = half_to_float(r[x * 4 + c]);
                         mean[static_cast<std::size_t>(c)] += v;
-                        image[y * td.Width + x][static_cast<std::size_t>(c)] = v;
+                        image[static_cast<std::size_t>(y) * width + x][static_cast<std::size_t>(c)] = v;
                     }
             }
-            for (float& m : mean) m /= static_cast<float>(td.Width * td.Height);
+            for (float& m : mean) m /= static_cast<float>(width * height);
         }
-        rb->Unmap(0, nullptr);
+        gpu.unmap(rb);
+        gpu.destroy(rb);
         return px;
     }
 };
+
+// Distinguishes temporary folders of test runs that happen at the same time.
+std::string unique_suffix() {
+    return std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+}
 
 doc::Node node(const char* type, doc::ParamMap p = {}) {
     doc::Node n;
@@ -273,7 +258,7 @@ TEST_CASE("Posterize Time holds each picture until the next step", "[engine][gpu
 
 TEST_CASE("Shader hot reload keeps the last good version on errors", "[engine][gpu]") {
     Fixture f;
-    const fs::path dir = fs::temp_directory_path() / ("vjjjj_test_" + std::to_string(GetCurrentProcessId()));
+    const fs::path dir = fs::temp_directory_path() / ("vjjjj_test_" + unique_suffix());
     fs::create_directories(dir);
     const fs::path file = dir / "live.hlsl";
     auto write = [&](const char* body) {
@@ -626,7 +611,7 @@ TEST_CASE("Flash guard: Warn leaves a strobe alone, Limit smooths it below the f
     double t = 0.0;
     std::uint64_t frame = 0;
     auto mode = engine::FlashGuard::Mode::Warn;
-    f.post = [&](ID3D12GraphicsCommandList* cmd, engine::Texture& o) -> engine::Texture& {
+    f.post = [&](engine::CommandList* cmd, engine::Texture& o) -> engine::Texture& {
         guard.measure(cmd, o, mode, t, frame);
         return guard.limit(cmd, o, mode, 3.0f, 1.0 / 60.0);
     };
@@ -736,14 +721,14 @@ TEST_CASE("Compiled shaders are cached on disk and found again", "[engine][gpu][
     engine::GpuContext gpu;
     std::string err;
     REQUIRE(gpu.init(**d, 1, err));
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / std::format("vjjjj_cache_test_{}", GetCurrentProcessId());
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "vjjjj_cache_test_" + unique_suffix();
     std::filesystem::remove_all(dir);
     const std::string src = "float4 main(float4 p : SV_Position) : SV_Target { return float4(0.25, 0.5, 0.75, 1); }";
     std::vector<std::uint8_t> first;
     {
         engine::ShaderLibrary a;
         a.set_cache_dir(dir);
-        REQUIRE(a.init(**d, gpu.root_signature(), gpu.root_signature_ex(), err));
+        REQUIRE(a.init(**d, gpu, err));
         const auto misses = a.cache_misses();
         first = a.compile_sync(src, L"ps_6_0", err);
         REQUIRE_FALSE(first.empty());
@@ -756,7 +741,7 @@ TEST_CASE("Compiled shaders are cached on disk and found again", "[engine][gpu][
     {
         engine::ShaderLibrary b;
         b.set_cache_dir(dir);
-        REQUIRE(b.init(**d, gpu.root_signature(), gpu.root_signature_ex(), err));
+        REQUIRE(b.init(**d, gpu, err));
         CHECK(b.cache_hits() >= 1); // the built-in vertex shader came from the cache
         const auto hits = b.cache_hits();
         const auto again = b.compile_sync(src, L"ps_6_0", err);
@@ -777,7 +762,7 @@ TEST_CASE("Compiled shaders are cached on disk and found again", "[engine][gpu][
     {
         engine::ShaderLibrary c;
         c.set_cache_dir(dir);
-        REQUIRE(c.init(**d, gpu.root_signature(), gpu.root_signature_ex(), err));
+        REQUIRE(c.init(**d, gpu, err));
         std::string e3;
         CHECK(c.compile_sync("float4 main() : SV_Target { return nope; }", L"ps_6_0", e3).empty());
         CHECK_FALSE(e3.empty());

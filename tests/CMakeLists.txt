@@ -30,6 +30,20 @@ vjjjj_test(vjjjj_shell_tests
     SOURCES shell/test_theme.cpp shell/test_barrage.cpp shell/test_maze.cpp shell/test_i18n.cpp
     LIBS vjjjj::theme vjjjj::game vjjjj::i18n)
 
+# HLSL -> SPIR-V -> MSL for every library shader; on macOS the MSL is also compiled by Metal.
+set(_shader_test_sources engine/msl_corpus.cpp engine/test_shader_cross.cpp)
+if(VJJJJ_PLATFORM_MACOS)
+    list(APPEND _shader_test_sources engine/test_msl_metal.mm)
+    set_source_files_properties(engine/test_msl_metal.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+endif()
+vjjjj_test(vjjjj_shader_tests
+    SOURCES ${_shader_test_sources}
+    LIBS vjjjj::shader_cross vjjjj::graph)
+if(VJJJJ_PLATFORM_MACOS)
+    target_link_libraries(vjjjj_shader_tests PRIVATE "-framework Metal" "-framework Foundation")
+endif()
+vjjjj_copy_dxc(vjjjj_shader_tests)
+
 # Modules not ported to macOS yet (MAC_PORT.md) are Windows-only for now.
 if(VJJJJ_PLATFORM_WINDOWS)
     vjjjj_test(vjjjj_rhi_tests
@@ -37,9 +51,8 @@ if(VJJJJ_PLATFORM_WINDOWS)
         LIBS vjjjj::rhi)
 
     vjjjj_test(vjjjj_engine_tests
-        SOURCES engine/test_engine.cpp engine/test_shader_cross.cpp
+        SOURCES engine/test_engine.cpp engine/gpu_harness_d3d12.cpp
         LIBS vjjjj::engine vjjjj::media vjjjj::control)
-    target_include_directories(vjjjj_engine_tests PRIVATE ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include/directx-dxc)
     vjjjj_copy_dxc(vjjjj_engine_tests)
 
     vjjjj_test(vjjjj_app_tests

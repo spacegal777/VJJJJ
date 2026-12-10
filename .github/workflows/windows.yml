@@ -1,6 +1,6 @@
 # Windows (MSVC) build check for the macOS port branch: shared code must keep building with
-# /W4 /permissive- /WX (MAC_PORT.md rules). Runs the CPU-only tests; GPU tests (rhi, engine) need
-# the D3D12 debug layer and a real GPU and are run on the owner's Windows machine.
+# /W4 /permissive- /WX (MAC_PORT.md rules). Runs the CPU tests, and the GPU tests (rhi, engine)
+# on WARP; the owner's Windows machine still runs them on a real GPU.
 name: windows
 
 on:
@@ -59,7 +59,24 @@ jobs:
         run: |
           $bin = "build/msvc/bin/Debug"
           $failed = 0
-          foreach ($t in 'core', 'doc', 'graph', 'control', 'app', 'shell', 'media') {
+          foreach ($t in 'core', 'doc', 'graph', 'control', 'shader', 'app', 'shell', 'media') {
+            & "$bin/vjjjj_${t}_tests.exe"
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error::vjjjj_${t}_tests failed"; $failed = 1 }
+          }
+          exit $failed
+
+      # GPU tests on WARP (the runner has no GPU), with the D3D12 debug layer from Windows'
+      # optional "Graphics Tools" feature, installed on the runner only.
+      - name: GPU tests (WARP)
+        if: always()
+        shell: pwsh
+        env:
+          VJJJJ_FORCE_WARP: '1'
+        run: |
+          DISM /Online /Add-Capability /CapabilityName:Tools.Graphics.DirectX~~~~0.0.1.0 /NoRestart /Quiet
+          $bin = "build/msvc/bin/Debug"
+          $failed = 0
+          foreach ($t in 'rhi', 'engine') {
             & "$bin/vjjjj_${t}_tests.exe"
             if ($LASTEXITCODE -ne 0) { Write-Host "::error::vjjjj_${t}_tests failed"; $failed = 1 }
           }

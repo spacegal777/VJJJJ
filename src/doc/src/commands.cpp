@@ -747,7 +747,11 @@ void clamp_sequencer(Sequencer& s) {
     s.division = std::clamp(s.division, 0.25f, 16.0f);
     s.swing = std::clamp(s.swing, 0.0f, 0.75f);
     if (s.lanes.size() > 32) s.lanes.resize(32);
-    if (s.patterns.empty()) s.patterns.push_back({"A", {}});
+    if (s.patterns.empty()) {
+        SeqPattern first;
+        first.name = "A";
+        s.patterns.push_back(std::move(first));
+    }
     if (s.patterns.size() > 16) s.patterns.resize(16);
     s.active = std::clamp(s.active, 0, static_cast<int>(s.patterns.size()) - 1);
     for (SeqLane& l : s.lanes) {

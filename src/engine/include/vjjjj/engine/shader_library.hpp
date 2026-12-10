@@ -2,7 +2,7 @@
 
 #include "vjjjj/core/mpmc_queue.hpp"
 #include "vjjjj/graph/shader_meta.hpp"
-#include "vjjjj/rhi/device.hpp"
+#include "vjjjj/engine/gpu_context.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -17,7 +17,6 @@
 
 namespace vjjjj::engine {
 
-using rhi::ComPtr;
 
 // Result of compiling one shader file.
 struct ShaderBuild {
@@ -26,13 +25,13 @@ struct ShaderBuild {
     bool ok = false;
     std::string error;
     graph::ShaderMeta meta;
-    ComPtr<ID3D12PipelineState> pso;
-    ComPtr<ID3D12PipelineState> compute_pso; // particles pipeline
+    Pipeline pso;
+    Pipeline compute_pso; // particles / compute2d simulation
 };
 
 // Background shader compilation and hot reload (VISUAL_GRAPH.md §5, REALTIME_ENGINE.md §5).
 // The render thread asks for a file; a worker thread reads, parses, compiles (DXC) and creates the
-// PSO, then keeps polling the file's modification time and rebuilds on change. The render thread
+// pipelines (shader_library_d3d12.cpp / shader_library_metal.mm), then keeps polling the file's modification time and rebuilds on change. The render thread
 // only ever swaps in finished, successful builds; failures keep the previous version running.
 class ShaderLibrary {
 public:
@@ -42,8 +41,8 @@ public:
         bool pending = true;          // first build not finished yet
         std::string error;            // last build error (empty if the last build succeeded)
         graph::ShaderMeta meta;       // from the last successful build
-        ComPtr<ID3D12PipelineState> pso;
-        ComPtr<ID3D12PipelineState> compute_pso;
+        Pipeline pso;
+        Pipeline compute_pso;
     };
 
     ShaderLibrary() = default;
@@ -51,7 +50,7 @@ public:
     ShaderLibrary(const ShaderLibrary&) = delete;
     ShaderLibrary& operator=(const ShaderLibrary&) = delete;
 
-    bool init(rhi::Device& device, ID3D12RootSignature* root_sig, ID3D12RootSignature* root_sig_ex, std::string& error);
+    bool init(rhi::Device& device, GpuContext& gpu, std::string& error);
     void shutdown();
 
     // Render thread. Returns the entry for `path`, requesting a build on first use.
@@ -61,14 +60,15 @@ public:
     [[nodiscard]] std::uint64_t change_counter() const { return changes_; }
     [[nodiscard]] const std::unordered_map<std::uint64_t, Entry>& entries() const { return entries_; }
 
-    // Synchronous compile, for tests and tools. Returns DXIL or an error. With a cache directory,
+    // Synchronous compile, for tests and tools. Returns the compiled object (DXIL on Windows,
+    // SPIR-V on macOS) or an error. With a cache directory,
     // a successful result is stored there and found again on the next run (any thread).
     std::vector<std::uint8_t> compile_sync(const std::string& source, const wchar_t* target, std::string& error,
                                            const wchar_t* entry = L"main");
 
-    // Disk cache of compiled DXIL (FX-1a). Set before init(); empty = no cache. The key covers the
+    // Disk cache of compiled objects (FX-1a). Set before init(); empty = no cache. The key covers the
     // full source after #include expansion, target, entry, compiler arguments and the
-    // dxcompiler.dll build, so a stale entry is never used. Files: <dir>/<16 hex>.dxil.
+    // DXC build, so a stale entry is never used. Files: <dir>/<16 hex>.dxil (or .spv on macOS).
     void set_cache_dir(std::filesystem::path dir) { cache_dir_ = std::move(dir); }
     [[nodiscard]] std::uint64_t cache_hits() const { return cache_hits_.load(std::memory_order_relaxed); }
     [[nodiscard]] std::uint64_t cache_misses() const { return cache_misses_.load(std::memory_order_relaxed); }
@@ -80,18 +80,21 @@ private:
     };
     void worker_main();
     std::unique_ptr<ShaderBuild> build(std::uint64_t key, const std::filesystem::path& path);
-    ComPtr<ID3D12PipelineState> create_pso(const std::vector<std::uint8_t>& ps, bool rgba8, std::string& error);
-    ComPtr<ID3D12PipelineState> create_pso_ex(const std::vector<std::uint8_t>& vs, const std::vector<std::uint8_t>& ps,
-                                              bool additive, bool depth, std::string& error);
+
+    // --- backend part (shader_library_d3d12.cpp / shader_library_metal.mm) ---
+    struct Backend;
+    bool init_backend(GpuContext& gpu, std::string& error);
+    // DXC arguments after -E/-T (DXIL or SPIR-V), and how a cached object is recognised.
+    [[nodiscard]] static std::vector<std::wstring> backend_args();
+    [[nodiscard]] static bool object_valid(const std::vector<std::uint8_t>& object);
+    [[nodiscard]] static const char* object_extension();
+    // Compiles the entry points the pipeline kind needs and creates b.pso / b.compute_pso.
+    bool build_pipelines(ShaderBuild& b, const graph::ShaderMeta& meta, const std::string& source, std::string& error);
 
     rhi::Device* device_ = nullptr;
-    ID3D12RootSignature* root_sig_ = nullptr;
-    ID3D12RootSignature* root_sig_ex_ = nullptr;
-    void* dxc_module_ = nullptr;
-    void* create_instance_ = nullptr;
-    std::vector<std::uint8_t> vs_;
+    std::unique_ptr<Backend> backend_;
     std::filesystem::path cache_dir_;
-    std::uint64_t compiler_id_ = 0; // dxcompiler.dll size and time, part of every cache key
+    std::uint64_t compiler_id_ = 0; // DXC library size and time, part of every cache key
     std::atomic<std::uint64_t> cache_hits_{0}, cache_misses_{0};
 
     std::unordered_map<std::uint64_t, Entry> entries_; // render thread

@@ -40,7 +40,7 @@ export VCPKG_DEFAULT_BINARY_CACHE="${VCPKG_DEFAULT_BINARY_CACHE:-$cache/archives
 cd "$root"
 cmake --preset macos
 [[ $configure_only -eq 1 ]] && exit 0
-cmake --build --preset "macos-$config"
+cmake --build --preset "macos-$config" -- -k 0 # report every error, not just the first
 if [[ $run_tests -eq 1 ]]; then
     ctest --preset "macos-$config"
 fi

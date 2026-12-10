@@ -12,15 +12,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # DXC built from source once and cached (ADR-051); a cache hit makes this job take seconds.
+  dxc:
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore DXC
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: /Users/runner/dxc
+          key: dxc-v1.8.2505-arm64-macos14-${{ hashFiles('scripts/build_dxc.sh') }}
+
+      - name: Build DXC
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          brew install ninja
+          scripts/build_dxc.sh /Users/runner/dxc
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dxc
+          path: /Users/runner/dxc
+          retention-days: 7
+
   build:
+    needs: dxc
     runs-on: macos-15
     timeout-minutes: 150
     env:
       VCPKG_ROOT: /Users/runner/vcpkg
       VCPKG_DEFAULT_BINARY_CACHE: /Users/runner/vcpkg-archives
       VCPKG_DOWNLOADS: /Users/runner/vcpkg-downloads
+      VJJJJ_DXC_DIR: /Users/runner/dxc
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dxc
+          path: /Users/runner/dxc
 
       - name: Tools
         run: |

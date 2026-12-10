@@ -241,7 +241,7 @@ bool App::on_start(const realtime::RendererInit& init) {
     }
     shaders_ = std::make_unique<engine::ShaderLibrary>();
     shaders_->set_cache_dir(options_.shader_cache_dir);
-    if (!shaders_->init(*init.device, gpu_->root_signature(), gpu_->root_signature_ex(), err)) {
+    if (!shaders_->init(*init.device, *gpu_, err)) {
         VJ_LOG_ERROR("shader library: {}", err);
         return false;
     }

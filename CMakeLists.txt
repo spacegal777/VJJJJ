@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.28)
 
 project(VJJJJ VERSION 0.1.0 LANGUAGES CXX)
+if(APPLE)
+    enable_language(OBJCXX) # Metal / AppKit backends (.mm)
+endif()
 
 if(WIN32 AND MSVC)
     set(VJJJJ_PLATFORM_WINDOWS ON)
@@ -28,7 +31,9 @@ if(VJJJJ_PLATFORM_WINDOWS)
     add_subdirectory(src/rhi)
     add_subdirectory(src/realtime)
     add_subdirectory(src/media)
-    add_subdirectory(src/engine)
+endif()
+add_subdirectory(src/engine) # DXC + shader translation everywhere; the GPU engine on Windows only so far
+if(VJJJJ_PLATFORM_WINDOWS)
     add_subdirectory(src/app)
 endif()
 add_subdirectory(src/shell/dev) # after engine: uses vjjjj_copy_dxc on Windows
