@@ -1,0 +1,21 @@
+{
+  "name": "vjjjj",
+  "version": "0.1.0",
+  "builtin-baseline": "120deac3062162151622ca4860575a33844ba10b",
+  "dependencies": [
+    {
+      "name": "imgui",
+      "features": [ "dx12-binding", "docking-experimental" ]
+    },
+    "imgui-node-editor",
+    "catch2",
+    "nlohmann-json",
+    "directx-dxc",
+    "spirv-cross",
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": [ "avcodec", "avformat", "swscale", "nvcodec" ]
+    }
+  ]
+}

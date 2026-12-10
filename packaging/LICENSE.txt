@@ -1,0 +1,31 @@
+VJJJJ License Terms / 利用規約
+Copyright (c) 2026 荒廃したくるぶし. All rights reserved.
+
+[日本語]
+1. 本ソフトウェア (VJJJJ) は無料で使用できます。個人・商用を問わず、ライブ、配信、映像制作
+   などに使用でき、本ソフトウェアで作った映像の権利は作った人に帰属します。
+2. 本ソフトウェアの再配布、販売、改変、リバースエンジニアリング (逆コンパイル・逆アセンブル)
+   はできません。ただし、各サードパーティ製コンポーネントについては、そのライセンスが
+   認める範囲で行えます (例: FFmpeg の DLL の差し替えと、そのためのリバースエンジニアリング)。
+3. 本ソフトウェアは「現状のまま」提供され、明示・黙示を問わずいかなる保証もありません。
+   作者および本ソフトウェアに含まれるコンポーネントの提供者 (Microsoft を含む) は、
+   本ソフトウェアの使用によって生じたいかなる損害についても責任を負いません。
+4. 本ソフトウェアに含まれる Microsoft のコンポーネント (dxil.dll、Visual C++ ランタイム) は、
+   本ソフトウェアとともに使用する目的でのみ使用でき、単体で再配布することはできません。
+5. 本ソフトウェアに含まれるオープンソースソフトウェアには、それぞれのライセンスが適用されます
+   (THIRD_PARTY_NOTICES.txt と licenses フォルダー)。それらのライセンスが本規約より広い権利を
+   認める場合は、そのライセンスが優先します。
+
+[English]
+1. VJJJJ is free to use, for personal and commercial purposes (live shows, streaming, video
+   production). Output you create with it belongs to you.
+2. You may not redistribute, sell, modify or reverse engineer (decompile, disassemble) VJJJJ,
+   except where a third-party component's license allows it for that component (for example,
+   replacing the FFmpeg DLLs and the reverse engineering needed to debug such a replacement).
+3. VJJJJ is provided "AS IS", without warranty of any kind, express or implied. Neither the
+   author nor the suppliers of included components (including Microsoft) are liable for any
+   damages arising from its use.
+4. The Microsoft components included (dxil.dll, Visual C++ runtime) may be used only together
+   with VJJJJ and may not be redistributed on their own.
+5. Included open-source components are licensed under their own terms (THIRD_PARTY_NOTICES.txt
+   and the licenses folder); where those terms grant broader rights, they prevail.

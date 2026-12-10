@@ -1,0 +1,30 @@
+// Application icon and version information for the VJJJJ shell.
+#include <winres.h>
+
+1 ICON "vjjjj.ico"
+LOGO RCDATA "logo.png"
+BOSS RCDATA "boss.png"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,1,0,0
+ PRODUCTVERSION 0,1,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "VJJJJ"
+            VALUE "ProductName", "VJJJJ"
+            VALUE "FileVersion", "0.1.0"
+            VALUE "ProductVersion", "0.1.0"
+            VALUE "OriginalFilename", "vjjjj_dev.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

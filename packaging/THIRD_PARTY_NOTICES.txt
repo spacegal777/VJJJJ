@@ -1,0 +1,29 @@
+VJJJJ includes the following third-party software. Full license texts are in the
+"licenses" folder next to this file.
+
+FFmpeg 7.1.1 (libavcodec, libavformat, libavutil, libswscale)
+  Files: avcodec-61.dll, avformat-61.dll, avutil-59.dll, swscale-8.dll
+  License: GNU Lesser General Public License version 2.1 or later (licenses\ffmpeg-LGPL-2.1.txt,
+  licenses\ffmpeg.txt). https://ffmpeg.org/
+  FFmpeg was built without GPL or non-free components (no --enable-gpl, no --enable-nonfree)
+  and is used as separate DLLs, so you may replace these DLLs with your own compatible build.
+  The complete corresponding source code of these DLLs (FFmpeg n7.1.1 with the vcpkg patches
+  applied, plus the exact configure command) is distributed next to this program as
+  "VJJJJ-<version>-ffmpeg-source.zip". If you did not receive it, the author will provide it on
+  request for at least three years after this release.
+
+NVIDIA codec headers (nv-codec-headers / ffnvcodec), used inside the FFmpeg build
+  License: MIT (licenses\ffnvcodec.txt)
+
+DirectX Shader Compiler (dxcompiler.dll, dxil.dll)
+  dxcompiler.dll: University of Illinois/NCSA Open Source License (licenses\directx-dxc.txt)
+  dxil.dll: Microsoft software license terms, distributable code (licenses\dxc-LICENSE-MS.txt)
+
+Microsoft Visual C++ Runtime (msvcp140.dll, msvcp140_atomic_wait.dll, vcruntime140.dll,
+  vcruntime140_1.dll)
+  Distributable code of Microsoft Visual Studio 2022, redistributed under its license terms.
+
+Dear ImGui — MIT License (licenses\imgui.txt)
+imgui-node-editor — MIT License (licenses\imgui-node-editor.txt)
+JSON for Modern C++ (nlohmann/json) — MIT License (licenses\nlohmann-json.txt)
+SPIRV-Cross — Apache License 2.0 (licenses\spirv-cross.txt)
