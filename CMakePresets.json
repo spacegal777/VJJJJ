@@ -21,7 +21,8 @@
       "binaryDir": "${sourceDir}/build/macos",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
-        "VCPKG_TARGET_TRIPLET": "arm64-osx",
+        "VCPKG_TARGET_TRIPLET": "arm64-osx-vjjjj",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/triplets",
         "CMAKE_OSX_ARCHITECTURES": "arm64",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
         "CMAKE_CONFIGURATION_TYPES": "Debug;RelWithDebInfo",

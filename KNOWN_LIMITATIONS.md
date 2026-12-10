@@ -201,9 +201,26 @@ mistaken for working. See ROADMAP.md for what is planned next.
 - The executable is still named `vjjjj_dev.exe`; there is no installer, Start-menu entry or file
   association for `.vjjjj` yet.
 
+## macOS (MAC_PORT.md, ADR-049 to ADR-053)
+
+- Builds run only on GitHub Actions (ADR-052); the owner's Mac runs the downloaded app.
+- Audio analysis listens to the default input device (microphone or an interface), which asks
+  for microphone permission. System-audio capture (what WASAPI loopback does on Windows) is not
+  built; a loopback driver such as BlackHole can be chosen as the input in System Settings.
+- The stats report's `missed_refreshes_dxgi` is always 0: Metal has no DXGI frame statistics.
+- GPU time is measured per frame (command buffer), not per pass.
+- Every pass is its own Metal encoder; nothing is merged yet.
+- IME: the input method shows the composition in its own window; committed text goes to the
+  focused field.
+- Command and Control both act as the GUI's Ctrl (Cmd+Z, Cmd+S...). Menu labels still say Ctrl.
+- The projector window picks its screen by position and name from the Output menu.
+- Recording uses VideoToolbox H.264 when FFmpeg offers it, otherwise MPEG-4 Part 2.
+- Fonts: the Japanese fallback is Hiragino; Windows font names in a theme pack do not resolve.
+- The app is ad-hoc signed and not notarized (DISTRIBUTION.md).
+
 ## Build / environment
 
-- Windows + MSVC only (Visual Studio 2022 generator).
+- Windows: MSVC (Visual Studio 2022 generator). macOS: Apple clang on GitHub Actions (see macOS above).
 - vcpkg baseline is pinned to `2025.08.27` to match the vcpkg tool bundled with VS 17.14.
 - `scripts/build.ps1` must be used: it puts Git for Windows and the VS-bundled CMake ahead of the
   devkitPro MSYS2 tools on PATH and keeps vcpkg caches in `build/`.

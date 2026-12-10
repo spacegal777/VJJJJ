@@ -100,6 +100,7 @@ void VideoEncoder::thread_main() {
                                         {"hevc_nvenc", AV_PIX_FMT_NV12},
                                         {"h264_amf", AV_PIX_FMT_NV12},
                                         {"h264_qsv", AV_PIX_FMT_NV12},
+                                        {"h264_videotoolbox", AV_PIX_FMT_NV12}, // macOS
                                         {"mpeg4", AV_PIX_FMT_YUV420P}};
         std::string tried;
         for (const Candidate& c : candidates) {

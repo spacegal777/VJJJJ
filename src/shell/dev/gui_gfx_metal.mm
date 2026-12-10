@@ -24,10 +24,12 @@ struct GuiGfx {
     MTLRenderPassDescriptor* pass = nil; // the window drawable, drawn over (load, store)
 };
 
+void GuiGfxDelete::operator()(GuiGfx* g) const { delete g; }
+
 Gui::~Gui() = default;
 
 bool Gui::gfx_start(app::App&, const realtime::RendererInit&) {
-    gfx_ = std::make_unique<GuiGfx>();
+    gfx_.reset(new GuiGfx());
     gfx_->device = (__bridge id<MTLDevice>)device_->mtl_device().get();
     gfx_->pass = [MTLRenderPassDescriptor renderPassDescriptor];
     gfx_->pass.colorAttachments[0].loadAction = MTLLoadActionLoad;

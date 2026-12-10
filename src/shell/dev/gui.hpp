@@ -30,6 +30,9 @@ struct EditorContext;
 namespace vjjjj::shell {
 
 struct GuiGfx; // graphics backend state: gui_gfx_d3d12.cpp / gui_gfx_metal.mm
+struct GuiGfxDelete { // defined with GuiGfx, so files that only see gui.hpp need not know it
+    void operator()(GuiGfx* g) const;
+};
 
 // Development GUI (Dear ImGui + imgui-node-editor) drawn over the output on the render thread.
 // Every edit goes through app.session().submit(command); the GUI never mutates the Document.
@@ -304,7 +307,7 @@ private:
     bool vsync_;
     bool imgui_ready_ = false;
     rhi::Device* device_ = nullptr;
-    std::unique_ptr<GuiGfx> gfx_;
+    std::unique_ptr<GuiGfx, GuiGfxDelete> gfx_;
     static constexpr int kImageSlots = 10; // 0 preview, 1 output, 2.. layer previews
     ax::NodeEditor::EditorContext* editor_ = nullptr;
 

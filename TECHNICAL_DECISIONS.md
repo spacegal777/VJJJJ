@@ -931,6 +931,25 @@ The owner wants to restyle the GUI freely, "like Minecraft texture packs". The d
   repositories get only about 200 macOS runner minutes a month, too few for the port.
 - **Changes ADR-049:** the work no longer happens in a session on the Mac with local tools.
 
+## ADR-053 macOS package: VJJJJ.app with dynamic FFmpeg, ad-hoc signed — Accepted (2026-12-10)
+
+- **What:** `scripts/package.sh` (MAC_PORT.md step 7) builds `VJJJJ-<version>-macos-arm64.zip`
+  with `VJJJJ.app`, and `VJJJJ-<version>-ffmpeg-source-macos.zip` with the compiled FFmpeg tree.
+  CI builds both and keeps them as workflow artifacts for 30 days.
+- **FFmpeg linkage:** ADR-006 requires dynamic linking, but vcpkg's `arm64-osx` triplet builds
+  every port static. The overlay triplet `triplets/arm64-osx-vjjjj.cmake` keeps everything static
+  except FFmpeg. The bundle carries the FFmpeg dylibs and `libdxcompiler.dylib` in
+  `Contents/Frameworks`; the executable's only load path is `@executable_path/../Frameworks`.
+  The script refuses a GPL, non-free or version3 FFmpeg build, as on Windows.
+- **Signing:** ad-hoc (`codesign -s -`). There is no Apple Developer account, so the app is not
+  notarized; macOS asks the user to allow it once (DISTRIBUTION.md). Notarization stays an open
+  question for the owner (MAC_PORT.md).
+- **No new dependency.** The bundle uses only system tools (`sips`, `iconutil`, `codesign`,
+  `ditto`).
+- **Rejected:** a static FFmpeg in the app (breaks the LGPL relinking right, ADR-006); a CMake
+  `MACOSX_BUNDLE` target (the bundle layout is a packaging concern, and the dev build stays a plain
+  executable that tests and CI run directly).
+
 ## Open questions (consolidated)
 
 - O-GPU-1 minimum GPU feature level

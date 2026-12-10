@@ -43,7 +43,7 @@ jobs:
   build:
     needs: dxc
     runs-on: macos-15
-    timeout-minutes: 150
+    timeout-minutes: 300
     env:
       VCPKG_ROOT: /Users/runner/vcpkg
       VCPKG_DEFAULT_BINARY_CACHE: /Users/runner/vcpkg-archives
@@ -75,9 +75,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /Users/runner/vcpkg-archives
-          key: vcpkg-arm64-osx-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-arm64-osx-${{ hashFiles('vcpkg.json', 'triplets/*.cmake') }}-${{ github.run_id }}
           restore-keys: |
-            vcpkg-arm64-osx-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-arm64-osx-${{ hashFiles('vcpkg.json', 'triplets/*.cmake') }}-
             vcpkg-arm64-osx-
 
       - name: Configure (installs vcpkg dependencies)
@@ -89,7 +89,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /Users/runner/vcpkg-archives
-          key: vcpkg-arm64-osx-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-arm64-osx-${{ hashFiles('vcpkg.json', 'triplets/*.cmake') }}-${{ github.run_id }}
 
       - name: Build and test (Debug)
         env:
@@ -125,6 +125,26 @@ jobs:
           name: app-run
           path: app-run
           if-no-files-found: ignore
+
+      # MAC_PORT.md step 7: Release build and VJJJJ.app (ad-hoc signed) in a zip, for the owner's Mac.
+      - name: Package (Release)
+        run: |
+          scripts/build.sh --config release --no-test
+          bash scripts/package.sh --no-build
+
+      - name: Upload VJJJJ.app
+        uses: actions/upload-artifact@v4
+        with:
+          name: VJJJJ-macos-arm64
+          path: build/dist/VJJJJ-*-macos-arm64.zip
+          retention-days: 30
+
+      - name: Upload FFmpeg source (LGPL)
+        uses: actions/upload-artifact@v4
+        with:
+          name: VJJJJ-ffmpeg-source-macos
+          path: build/dist/VJJJJ-*-ffmpeg-source-macos.zip
+          retention-days: 30
 
       - name: Upload logs
         if: always()

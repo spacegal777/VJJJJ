@@ -18,6 +18,34 @@ The output goes to `build/dist/`:
 
 The version comes from `vcpkg.json`.
 
+## macOS (ADR-053)
+
+```
+scripts/package.sh             # Release build + tests, then package (VJJJJ_DXC_DIR must be set)
+scripts/package.sh --no-build  # package the existing Release build
+```
+
+The macOS CI workflow runs it on every push and keeps the results as artifacts for 30 days
+(Actions → the `macos` run → Artifacts):
+
+| File | Contents |
+|---|---|
+| `VJJJJ-<version>-macos-arm64.zip` | `VJJJJ.app` (Apple Silicon, macOS 14 or later; shaders, `examples/showcase.vjjjj`, the FFmpeg and DXC dylibs, `licenses/` inside the bundle), `README.txt`, `LICENSE.txt`, `THIRD_PARTY_NOTICES.txt` |
+| `VJJJJ-<version>-ffmpeg-source-macos.zip` | The FFmpeg tree exactly as compiled for macOS, plus `BUILD.txt` |
+
+- The app is ad-hoc signed, not notarized. The first time, macOS refuses to open it: open
+  System Settings → Privacy & Security and click "Open Anyway" next to the VJJJJ message (on
+  macOS 14, right-click the app → Open also works). Later starts need nothing.
+- The same rules apply as on Windows: publish both zips together, FFmpeg stays LGPL and in
+  separate dylibs (`Contents/Frameworks`).
+- **Check the package before publishing:** unzip it outside the repository and run
+
+  ```
+  VJJJJ.app/Contents/MacOS/VJJJJ VJJJJ.app/Contents/Resources/examples/showcase.vjjjj --play --run-seconds 12
+  ```
+
+  It must exit with code 0.
+
 ## Rules
 
 - **Publish both zips together**, on the same page. The source zip is how the LGPL 2.1
@@ -42,6 +70,7 @@ The version comes from `vcpkg.json`.
 
 ## Not covered yet
 
+- macOS: no notarization (Gatekeeper asks once), no DMG.
 - No code signing: Windows SmartScreen warns on first start.
 - No installer and no auto-update.
 - No Start-menu entry.

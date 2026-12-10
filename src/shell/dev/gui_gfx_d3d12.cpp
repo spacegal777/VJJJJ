@@ -39,11 +39,13 @@ struct GuiGfx {
     }
 };
 
+void GuiGfxDelete::operator()(GuiGfx* g) const { delete g; }
+
 Gui::~Gui() = default;
 
 bool Gui::gfx_start(app::App&, const realtime::RendererInit& init) {
     static_assert(kImageSlots <= 16);
-    gfx_ = std::make_unique<GuiGfx>();
+    gfx_.reset(new GuiGfx());
     GuiGfx& g = *gfx_;
     ID3D12Device* d3d = device_->d3d();
     D3D12_DESCRIPTOR_HEAP_DESC hd{};
