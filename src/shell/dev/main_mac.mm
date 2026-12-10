@@ -493,7 +493,7 @@ int main(int argc, char** argv) {
         [window center];
         [window makeFirstResponder:view];
         [window makeKeyAndOrderFront:nil];
-        [NSApp activateIgnoringOtherApps:YES];
+        [NSApp activate];
         view.layer.contentsScale = window.backingScaleFactor;
         shell_state->window = window;
         shell_state->services.hwnd = (__bridge void*)window;

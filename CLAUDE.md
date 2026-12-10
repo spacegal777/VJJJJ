@@ -42,7 +42,9 @@ system configuration without approval. Keep KNOWN_LIMITATIONS.md and ROADMAP.md 
 
 - **On macOS** (ADR-049): the Windows commands below do not apply. Follow MAC_PORT.md: step 1
   sets up the toolchain and adds `scripts/build.sh` and a `macos` preset; installing tools needs
-  the owner's approval.
+  the owner's approval. The owner's Mac has no build tools: macOS builds, tests, a 15 s app run and
+  `scripts/package.sh` (VJJJJ.app) run in `.github/workflows/macos.yml` (ADR-052, ADR-053).
+  Platform code goes in `*_win.cpp` / `*_d3d12.*` and `*_mac.*` / `*_metal.*` files.
 - **Do not use the `cmake` or `git` that are first on PATH** — they are devkitPro MSYS2 builds and
   break vcpkg. Always build through `scripts/build.ps1`, which uses the VS-bundled CMake/vcpkg,
   Git for Windows, and keeps vcpkg caches in `build/vcpkg-cache`.

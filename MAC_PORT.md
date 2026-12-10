@@ -99,6 +99,28 @@ Each step ends with: build, tests pass, check in the app, and the docs are updat
    - Ad-hoc code signing.
    - Update DISTRIBUTION.md.
 
+## Progress (2026-12-10)
+
+Builds run on GitHub Actions (ADR-052): `.github/workflows/macos.yml` builds, tests, runs the app
+for 15 s and packages it; `windows.yml` checks that shared changes still build and pass on
+Windows.
+
+- Steps 1–3: done (toolchain on CI, platform services, DXC + SPIR-V -> MSL; ADR-050, ADR-051).
+- Step 4: written. `rhi/*_metal`, `realtime/render_loop_metal.mm`, `engine/gpu_context_metal.mm`,
+  `engine/shader_library_metal.mm`; the engine code and tests use the neutral GPU API, so the
+  same tests run on both backends. Verified on Windows (D3D12 + WARP); Metal is verified by the
+  macOS CI run.
+- Step 5: written. `shell/dev/main_mac.mm` (AppKit window, CAMetalLayer view, input, IME,
+  clipboard, Finder drops, projector window), `gui_gfx_metal.mm` (ImGui Metal renderer),
+  `shell_services_mac.mm` (open/save panels, screens, Trash), `shell_platform_mac.mm` (fonts,
+  built-in images). Shared: `main_common.*`, `gui_gfx_*` behind `Gui::gfx_*`.
+- Step 6: written. CoreMIDI, OSC (BSD sockets), audio input (AudioQueue, default input device),
+  the music player (AudioQueue output), cover art (ImageIO), the text node (CoreText),
+  thumbnails and FFmpeg decode/encode (VideoToolbox H.264 when available). System-audio capture
+  is not built (KNOWN_LIMITATIONS.md).
+- Step 7: written. `scripts/package.sh`, the overlay triplet with dynamic FFmpeg, ad-hoc
+  signing (ADR-053); CI uploads `VJJJJ-<version>-macos-arm64.zip`.
+
 ## Open questions
 
 - Notarization needs an Apple Developer account. Without it, macOS Gatekeeper asks the user to

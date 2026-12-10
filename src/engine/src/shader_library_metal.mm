@@ -74,7 +74,7 @@ id<MTLFunction> make_function(id<MTLDevice> device, const std::vector<std::uint8
     if (threads) std::memcpy(threads, msl->threads, sizeof(msl->threads));
     MTLCompileOptions* o = [MTLCompileOptions new];
     o.languageVersion = MTLLanguageVersion3_0;
-    o.mathMode = MTLMathModeFast;
+    if (@available(macOS 15.0, *)) o.mathMode = MTLMathModeFast; // before 15: fastMathEnabled, on by default
     NSError* err = nil;
     id<MTLLibrary> lib = [device newLibraryWithSource:[NSString stringWithUTF8String:msl->source.c_str()] options:o error:&err];
     if (!lib) {
