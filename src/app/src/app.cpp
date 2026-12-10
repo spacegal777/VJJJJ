@@ -2,9 +2,9 @@
 
 #include "vjjjj/app/session_store.hpp"
 #include "vjjjj/core/log.hpp"
+#include "vjjjj/core/platform.hpp"
 #include "vjjjj/doc/serialize.hpp"
 
-#include <windows.h>
 
 #include <algorithm>
 #include <chrono>
@@ -60,7 +60,7 @@ bool App::init(std::string& error) {
 }
 
 void App::service_main() {
-    SetThreadDescription(GetCurrentThread(), L"vjjjj.service");
+    core::platform::set_thread_name("vjjjj.service");
     std::uint16_t bound = 0;
     std::uint32_t ticks = 0;
     while (service_running_.load()) {
@@ -377,37 +377,7 @@ void App::record(realtime::FrameContext& ctx) {
     engine::Texture& out = flash_guard_->limit(ctx.cmd, runtime_->output(), guard_mode, d.settings.flash_limit, ctx.delta_time);
     recorder_->capture(ctx.cmd, out, time_);
 
-    // Program output to the window (letterboxed).
-    const float black[4] = {0, 0, 0, 1};
-    ctx.cmd->ClearRenderTargetView(ctx.rtv, black, 0, nullptr);
-    const engine::ShaderLibrary::Entry& present = shaders_->get(options_.shader_dir / "builtin" / "present.hlsl");
-    if (show_output && present.pso) {
-        engine::PassConstants c{};
-        c.res[0] = static_cast<float>(ctx.width);
-        c.res[1] = static_cast<float>(ctx.height);
-        c.res[2] = 1.0f / static_cast<float>(ctx.width);
-        c.res[3] = 1.0f / static_cast<float>(ctx.height);
-        c.params[0] = 1.0f; // letterbox
-        gpu_->transition(ctx.cmd, out, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        std::array<const engine::Texture*, engine::kTableSize> table{&out};
-        gpu_->draw_fullscreen(ctx.cmd, present.pso.Get(), ctx.rtv, ctx.width, ctx.height, gpu_->upload_constants(c), gpu_->bind_table(table));
-    }
-    // Projector output: program only, never the GUI.
-    if (ctx.output_buffer) {
-        ctx.cmd->ClearRenderTargetView(ctx.output_rtv, black, 0, nullptr);
-        if (present.pso) {
-            engine::PassConstants c{};
-            c.res[0] = static_cast<float>(ctx.output_width);
-            c.res[1] = static_cast<float>(ctx.output_height);
-            c.res[2] = 1.0f / static_cast<float>(ctx.output_width);
-            c.res[3] = 1.0f / static_cast<float>(ctx.output_height);
-            c.params[0] = 1.0f;
-            gpu_->transition(ctx.cmd, out, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-            std::array<const engine::Texture*, engine::kTableSize> table{&out};
-            gpu_->draw_fullscreen(ctx.cmd, present.pso.Get(), ctx.output_rtv, ctx.output_width, ctx.output_height,
-                                  gpu_->upload_constants(c), gpu_->bind_table(table));
-        }
-    }
+    present(ctx, out);
     if (overlay_) overlay_->draw(*this, ctx);
 }
 

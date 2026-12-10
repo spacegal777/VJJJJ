@@ -18,6 +18,12 @@
 
 namespace vjjjj::rhi {
 
+// What GPU work is recorded into: one command buffer per frame (id<MTLCommandBuffer>); passes open
+// their own encoders on it.
+struct CommandList {
+    ObjRef buffer;
+};
+
 struct DeviceDesc {
     // Metal API validation. It is switched on by the environment variable MTL_DEBUG_LAYER=1, which
     // must be set before the process starts; a device created with debug_layer while the variable

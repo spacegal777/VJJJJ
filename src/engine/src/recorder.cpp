@@ -11,7 +11,7 @@ namespace vjjjj::engine {
 struct Recorder::Session {
     std::unique_ptr<media::VideoEncoder> encoder;
     Texture convert;
-    std::array<ComPtr<ID3D12Resource>, media::VideoEncoder::kSlots> readback{};
+    std::array<ReadbackBuffer, media::VideoEncoder::kSlots> readback{};
     std::uint32_t pitch = 0;
     std::uint32_t width = 0, height = 0;
     int fps = 60;
@@ -36,30 +36,21 @@ void Recorder::start(const std::string& path, std::uint32_t width, std::uint32_t
     s->height = height & ~1u;
     s->fps = std::max(1, fps);
     s->t0 = engine_time;
-    s->pitch = (s->width * 4 + 255) & ~255u;
-    s->convert = gpu_.create_target(s->width, s->height, DXGI_FORMAT_R8G8B8A8_UNORM, L"vjjjj.recorder.convert");
+    s->convert = gpu_.create_target(s->width, s->height, kRgba8Format, L"vjjjj.recorder.convert");
 
-    D3D12_HEAP_PROPERTIES hp{.Type = D3D12_HEAP_TYPE_READBACK};
-    D3D12_RESOURCE_DESC bd{};
-    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    bd.Width = static_cast<UINT64>(s->pitch) * s->height;
-    bd.Height = 1;
-    bd.DepthOrArraySize = 1;
-    bd.MipLevels = 1;
-    bd.SampleDesc.Count = 1;
-    bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     std::array<const std::uint8_t*, media::VideoEncoder::kSlots> ptrs{};
     for (int i = 0; i < media::VideoEncoder::kSlots; ++i) {
-        if (FAILED(gpu_.device().d3d()->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST,
-                                                                nullptr, IID_PPV_ARGS(&s->readback[i])))) {
+        s->readback[i] = gpu_.create_readback(s->width, s->height, kRgba8Format, L"vjjjj.recorder.readback");
+        // Readback memory stays mapped; the encoder reads a slot after the fence of its frame.
+        ptrs[i] = s->readback[i].valid() ? gpu_.map(s->readback[i]) : nullptr;
+        if (!ptrs[i]) {
             last_error_ = "cannot allocate readback buffers";
+            for (auto& r : s->readback) gpu_.destroy(r);
             gpu_.destroy(s->convert);
             return;
         }
-        void* p = nullptr;
-        s->readback[i]->Map(0, nullptr, &p); // readback memory stays mapped; encoder reads after the fence
-        ptrs[i] = static_cast<const std::uint8_t*>(p);
     }
+    s->pitch = s->readback[0].pitch;
     media::EncoderConfig cfg;
     cfg.path = path;
     cfg.width = static_cast<int>(s->width);
@@ -86,12 +77,12 @@ void Recorder::collect() {
         if (s->encoder && s->encoder->state() == media::VideoEncoder::State::Failed) last_error_ = s->encoder->error();
         s->encoder.reset();
         gpu_.destroy(s->convert);
-        for (auto& r : s->readback) gpu_.device().defer_release(r);
+        for (auto& r : s->readback) gpu_.destroy(r);
         return true;
     });
 }
 
-void Recorder::capture(ID3D12GraphicsCommandList* cmd, Texture& canvas, double engine_time) {
+void Recorder::capture(CommandList* cmd, Texture& canvas, double engine_time) {
     collect();
     if (!active_) return;
     Session& s = *active_;
@@ -115,18 +106,12 @@ void Recorder::capture(ID3D12GraphicsCommandList* cmd, Texture& canvas, double e
     c.res[2] = 1.0f / static_cast<float>(s.width);
     c.res[3] = 1.0f / static_cast<float>(s.height);
     c.params[0] = 0.0f; // letterbox off: canvas and recording have the same size
-    gpu_.transition(cmd, canvas, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    gpu_.transition(cmd, s.convert, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    std::array<const Texture*, kTableSize> table{&canvas};
-    gpu_.draw_fullscreen(cmd, present.pso.Get(), gpu_.rtv(s.convert), s.width, s.height, gpu_.upload_constants(c), gpu_.bind_table(table));
-
-    gpu_.transition(cmd, s.convert, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    D3D12_TEXTURE_COPY_LOCATION dst{.pResource = s.readback[slot].Get(), .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
-    dst.PlacedFootprint.Offset = 0;
-    dst.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, s.width, s.height, 1, s.pitch};
-    D3D12_TEXTURE_COPY_LOCATION src{.pResource = s.convert.res.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-    src.SubresourceIndex = 0;
-    cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    gpu_.use(cmd, canvas, Access::PixelRead);
+    gpu_.use(cmd, s.convert, Access::RenderTarget);
+    const TextureTable table{&canvas};
+    gpu_.draw_fullscreen(cmd, present.pso, s.convert, c, table);
+    gpu_.use(cmd, s.convert, Access::CopySource);
+    gpu_.copy_to_readback(cmd, s.convert, s.readback[slot]);
     s.encoder->submit(slot, index, gpu_.device().next_signal_value());
 }
 

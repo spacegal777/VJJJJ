@@ -1,4 +1,4 @@
-// Thumbnails of image clips (WIC on Windows; the macOS version is MAC_PORT.md step 6).
+// Thumbnails of image clips (decoded with FFmpeg on every platform).
 #include "vjjjj/media/thumbnails.hpp"
 
 #include <catch2/catch_test_macros.hpp>

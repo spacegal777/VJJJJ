@@ -6,7 +6,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <windows.h>
 
 #include <chrono>
 #include <filesystem>
@@ -33,7 +32,7 @@ doc::Document with_bin(const std::string& slot_path) {
 } // namespace
 
 TEST_CASE("Last session: unsaved bins come back, clean projects reopen from their file", "[app][session]") {
-    const fs::path root = fs::temp_directory_path() / ("vjjjj_last_" + std::to_string(GetCurrentProcessId()));
+    const fs::path root = fs::temp_directory_path() / ("vjjjj_last_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::error_code ec;
     fs::remove_all(root, ec);
     const fs::path dir = root / "session";

@@ -1,12 +1,13 @@
 #include "vjjjj/media/thumbnails.hpp"
 
+#include "vjjjj/core/platform.hpp"
+
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libswscale/swscale.h>
 }
 
-#include <windows.h>
 
 #include <algorithm>
 
@@ -50,7 +51,7 @@ void ThumbnailCache::poll(std::vector<Result>& out) {
 }
 
 void ThumbnailCache::worker() {
-    SetThreadDescription(GetCurrentThread(), L"vjjjj.thumbnails");
+    core::platform::set_thread_name("vjjjj.thumbnails");
     for (;;) {
         std::string path;
         {

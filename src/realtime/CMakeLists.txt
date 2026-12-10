@@ -1,8 +1,15 @@
 add_library(vjjjj_realtime STATIC
     src/frame_stats.cpp
-    src/render_loop.cpp
 )
+if(VJJJJ_PLATFORM_WINDOWS)
+    target_sources(vjjjj_realtime PRIVATE src/render_loop.cpp)
+    target_link_libraries(vjjjj_realtime PRIVATE dwmapi avrt)
+else()
+    target_sources(vjjjj_realtime PRIVATE src/render_loop_metal.mm)
+    set_source_files_properties(src/render_loop_metal.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_link_libraries(vjjjj_realtime PRIVATE "-framework Metal" "-framework Foundation")
+endif()
 add_library(vjjjj::realtime ALIAS vjjjj_realtime)
 target_include_directories(vjjjj_realtime PUBLIC include)
-target_link_libraries(vjjjj_realtime PUBLIC vjjjj::rhi PRIVATE dwmapi avrt)
+target_link_libraries(vjjjj_realtime PUBLIC vjjjj::rhi)
 vjjjj_configure_target(vjjjj_realtime)

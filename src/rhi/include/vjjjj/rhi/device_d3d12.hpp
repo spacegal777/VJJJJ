@@ -17,6 +17,9 @@ namespace vjjjj::rhi {
 
 using Microsoft::WRL::ComPtr;
 
+// What GPU work is recorded into (backend-neutral name; device_metal.hpp has its own).
+using CommandList = ID3D12GraphicsCommandList;
+
 struct DeviceDesc {
     bool debug_layer = true;     // D3D12 debug layer (requires Windows "Graphics Tools")
     bool gpu_validation = false; // GPU-based validation (slow; tests/diagnostics only)

@@ -29,16 +29,14 @@ inline constexpr TextureFormat kBgra8Format = TextureFormat::Bgra8;
 enum class Access : std::uint8_t { PixelRead, AnyRead, NonPixelRead, RenderTarget, UnorderedAccess, CopyDest, CopySource };
 inline constexpr std::uint32_t kTableSize = 8; // t0..t7 per pass
 
-// One frame's command buffer (id<MTLCommandBuffer>). Passes open their own encoders on it.
-struct CommandList {
-    rhi::ObjRef buffer;
-};
+using CommandList = rhi::CommandList;
 
 // A render pipeline (id<MTLRenderPipelineState>, with a depth state for mesh pipelines) or a
 // compute pipeline (id<MTLComputePipelineState> and its threadgroup size).
 struct Pipeline {
     rhi::ObjRef state;
     rhi::ObjRef depth; // id<MTLDepthStencilState>, mesh only
+    rhi::ObjRef state_bgra; // RGBA8 pixel pipelines: the same shader for BGRA8 targets (window drawables)
     std::uint32_t threads[3] = {1, 1, 1};
     explicit operator bool() const { return static_cast<bool>(state); }
     friend bool operator==(const Pipeline& p, std::nullptr_t) { return !p.state; }

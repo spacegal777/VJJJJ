@@ -40,7 +40,7 @@ public:
 
 private:
     MidiState& state_;
-    std::vector<void*> handles_; // HMIDIIN
+    std::vector<void*> handles_; // HMIDIIN per device (Windows); CoreMIDI client and port (macOS)
     std::vector<std::string> names_;
 };
 

@@ -5,10 +5,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include <windows.h>
-#include <wincodec.h>
-#include <wrl/client.h>
-
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -79,33 +76,60 @@ std::string id3_tag(const std::string& title, const std::string& picture) {
     return std::string("ID3\x04") + std::string(2, '\0') + synchsafe(frames.size()) + frames;
 }
 
-// A solid-colour PNG, written with WIC.
-bool write_png(const fs::path& p, int w, int h, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
-    using Microsoft::WRL::ComPtr;
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    ComPtr<IWICImagingFactory> wic;
-    ComPtr<IWICStream> stream;
-    ComPtr<IWICBitmapEncoder> enc;
-    ComPtr<IWICBitmapFrameEncode> frame;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) ||
-        FAILED(wic->CreateStream(&stream)) || FAILED(stream->InitializeFromFilename(p.c_str(), GENERIC_WRITE)) ||
-        FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) ||
-        FAILED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache)) || FAILED(enc->CreateNewFrame(&frame, nullptr)) ||
-        FAILED(frame->Initialize(nullptr)) || FAILED(frame->SetSize(w, h))) return false;
-    WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
-    if (FAILED(frame->SetPixelFormat(&fmt)) || fmt != GUID_WICPixelFormat24bppBGR) return false;
-    std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 3);
-    for (std::size_t i = 0; i < px.size(); i += 3) {
-        px[i] = b;
-        px[i + 1] = g;
-        px[i + 2] = r;
+// A solid-colour PNG (RGB8, stored deflate blocks: no compression library needed).
+std::uint32_t crc32(const std::uint8_t* p, std::size_t n, std::uint32_t c = 0xffffffffu) {
+    for (std::size_t i = 0; i < n; ++i) {
+        c ^= p[i];
+        for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
     }
-    return SUCCEEDED(frame->WritePixels(h, w * 3, static_cast<UINT>(px.size()), px.data())) && SUCCEEDED(frame->Commit()) &&
-           SUCCEEDED(enc->Commit());
+    return c;
+}
+
+bool write_png(const fs::path& p, int w, int h, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+    auto be32 = [](std::string& s, std::uint32_t v) {
+        for (int k = 3; k >= 0; --k) s.push_back(static_cast<char>((v >> (k * 8)) & 0xff));
+    };
+    auto chunk = [&](std::string& out, const char* type, const std::string& data) {
+        be32(out, static_cast<std::uint32_t>(data.size()));
+        const std::string td = std::string(type, 4) + data;
+        out += td;
+        be32(out, crc32(reinterpret_cast<const std::uint8_t*>(td.data()), td.size()) ^ 0xffffffffu);
+    };
+    std::string raw; // filter byte 0 + RGB per row
+    for (int y = 0; y < h; ++y) {
+        raw.push_back('\0');
+        for (int x = 0; x < w; ++x) raw += {static_cast<char>(r), static_cast<char>(g), static_cast<char>(b)};
+    }
+    std::string z = "\x78\x01"; // zlib header, stored blocks
+    for (std::size_t at = 0; at < raw.size() || at == 0;) {
+        const std::size_t n = std::min<std::size_t>(65535, raw.size() - at);
+        z.push_back(at + n == raw.size() ? '\x01' : '\x00');
+        z += {static_cast<char>(n & 0xff), static_cast<char>(n >> 8), static_cast<char>(~n & 0xff), static_cast<char>((~n >> 8) & 0xff)};
+        z += raw.substr(at, n);
+        at += n;
+        if (n == 0) break;
+    }
+    std::uint32_t a = 1, bsum = 0; // Adler-32
+    for (unsigned char c : raw) {
+        a = (a + c) % 65521;
+        bsum = (bsum + a) % 65521;
+    }
+    be32(z, (bsum << 16) | a);
+    std::string ihdr;
+    be32(ihdr, static_cast<std::uint32_t>(w));
+    be32(ihdr, static_cast<std::uint32_t>(h));
+    ihdr += {8, 2, 0, 0, 0}; // 8-bit RGB
+    std::string png = "\x89PNG\r\n\x1a\n";
+    chunk(png, "IHDR", ihdr);
+    chunk(png, "IDAT", z);
+    chunk(png, "IEND", {});
+    std::ofstream f(p, std::ios::binary);
+    f.write(png.data(), static_cast<std::streamsize>(png.size()));
+    return static_cast<bool>(f);
 }
 
 fs::path scratch_dir(const char* name) {
-    const fs::path d = fs::temp_directory_path() / (std::string(name) + std::to_string(GetCurrentProcessId()));
+    const fs::path d = fs::temp_directory_path() / (std::string(name) + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::error_code ec;
     fs::remove_all(d, ec);
     fs::create_directories(d);

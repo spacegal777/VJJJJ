@@ -3,7 +3,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <windows.h>
 
 #include <chrono>
 #include <filesystem>
@@ -29,7 +28,7 @@ std::optional<app::MediaCollector::Result> wait_result(app::MediaCollector& c) {
 } // namespace
 
 TEST_CASE("Media collector copies files next to the project on its own thread", "[app][collect]") {
-    const fs::path root = fs::temp_directory_path() / ("vjjjj_collector_" + std::to_string(GetCurrentProcessId()));
+    const fs::path root = fs::temp_directory_path() / ("vjjjj_collector_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::error_code ec;
     fs::remove_all(root, ec);
     fs::create_directories(root / "src");

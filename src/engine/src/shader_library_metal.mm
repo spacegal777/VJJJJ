@@ -164,6 +164,12 @@ bool ShaderLibrary::build_pipelines(ShaderBuild& b, const graph::ShaderMeta& met
         id<MTLFunction> ps = function(L"ps_6_0", L"main", ShaderStage::Pixel, nullptr);
         if (!ps) return false;
         b.pso = render_pipeline(k.device, k.vs, ps, meta.rgba8 ? MTLPixelFormatRGBA8Unorm : MTLPixelFormatRGBA16Float, false, false, err);
+        if (b.pso && meta.rgba8) {
+            // RGBA8 shaders also draw into window drawables (BGRA8 on Metal), e.g. the present pass.
+            Pipeline bgra = render_pipeline(k.device, k.vs, ps, MTLPixelFormatBGRA8Unorm, false, false, err);
+            if (!bgra) return false;
+            b.pso.state_bgra = bgra.state;
+        }
         return static_cast<bool>(b.pso);
     }
     const bool particles = meta.pipeline == "particles";

@@ -40,18 +40,17 @@ function(vjjjj_copy_dxc target)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${VJJJJ_DXC_RUNTIME} $<TARGET_FILE_DIR:${target}>)
 endfunction()
 
-# The GPU engine: one backend per platform (ADR-049). The recorder (video encoding of the output)
-# is Windows-only until MAC_PORT.md step 6.
+# The GPU engine: one backend per platform (ADR-049).
 add_library(vjjjj_engine STATIC
     src/shader_library.cpp
     src/graph_runtime.cpp
     src/flash_guard.cpp
+    src/recorder.cpp
 )
 if(VJJJJ_PLATFORM_WINDOWS)
     target_sources(vjjjj_engine PRIVATE
         src/gpu_context_d3d12.cpp
-        src/shader_library_d3d12.cpp
-        src/recorder.cpp)
+        src/shader_library_d3d12.cpp)
 else()
     target_sources(vjjjj_engine PRIVATE
         src/gpu_context_metal.mm

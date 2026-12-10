@@ -13,7 +13,7 @@ namespace vjjjj::engine {
 using rhi::ComPtr;
 
 // Backend-neutral names (gpu_context.hpp).
-using CommandList = ID3D12GraphicsCommandList;
+using CommandList = rhi::CommandList;
 using TextureFormat = DXGI_FORMAT;
 using Pipeline = ComPtr<ID3D12PipelineState>;
 inline constexpr TextureFormat kCanvasFormat = DXGI_FORMAT_R16G16B16A16_FLOAT; // VJJJJ internal format

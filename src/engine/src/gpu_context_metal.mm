@@ -285,7 +285,8 @@ void GpuContext::draw_fullscreen(CommandList* cmd, const Pipeline& pso, Texture&
 void GpuContext::draw_fullscreen_rect(CommandList* cmd, const Pipeline& pso, Texture& target, std::uint32_t x, std::uint32_t y,
                                       std::uint32_t w, std::uint32_t h, const PassConstants& c, const TextureTable& table) {
     id<MTLRenderCommandEncoder> enc = render_pass(cmd, target, MTLLoadActionLoad, nullptr, nullptr, MTLLoadActionDontCare);
-    [enc setRenderPipelineState:obj<id<MTLRenderPipelineState>>(pso.state)];
+    const bool bgra = target.format == TextureFormat::Bgra8 && pso.state_bgra;
+    [enc setRenderPipelineState:obj<id<MTLRenderPipelineState>>(bgra ? pso.state_bgra : pso.state)];
     [enc setCullMode:MTLCullModeNone];
     [enc setViewport:MTLViewport{static_cast<double>(x), static_cast<double>(y), static_cast<double>(w), static_cast<double>(h), 0.0, 1.0}];
     [enc setScissorRect:MTLScissorRect{x, y, w, h}];

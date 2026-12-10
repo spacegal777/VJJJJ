@@ -69,19 +69,18 @@ if(VJJJJ_PLATFORM_MACOS)
 endif()
 vjjjj_copy_dxc(vjjjj_engine_tests)
 
+vjjjj_test(vjjjj_app_tests
+    SOURCES app/test_session.cpp app/test_media_collector.cpp app/test_session_store.cpp
+    LIBS vjjjj::app)
+
 # Modules not ported to macOS yet (MAC_PORT.md) are Windows-only for now.
 if(VJJJJ_PLATFORM_WINDOWS)
-    vjjjj_test(vjjjj_app_tests
-        SOURCES app/test_session.cpp app/test_media_collector.cpp app/test_session_store.cpp
-        LIBS vjjjj::app)
-
     vjjjj_test(vjjjj_media_tests
         SOURCES media/test_text.cpp media/test_thumbnails.cpp media/test_music.cpp
         LIBS vjjjj::media windowscodecs ole32)
 endif()
 if(VJJJJ_PLATFORM_MACOS)
-    # The music player and audio files are MAC_PORT.md step 6.
     vjjjj_test(vjjjj_media_tests
-        SOURCES media/test_text.cpp
+        SOURCES media/test_text.cpp media/test_thumbnails.cpp media/test_music.cpp
         LIBS vjjjj::media)
 endif()

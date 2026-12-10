@@ -1,8 +1,8 @@
 #include "vjjjj/app/media_collector.hpp"
 
 #include "vjjjj/core/log.hpp"
+#include "vjjjj/core/platform.hpp"
 
-#include <windows.h>
 
 #include <filesystem>
 #include <system_error>
@@ -71,7 +71,7 @@ std::optional<MediaCollector::Result> MediaCollector::take_result() {
 }
 
 void MediaCollector::run(std::vector<std::string> sources) {
-    SetThreadDescription(GetCurrentThread(), L"vjjjj.collect");
+    core::platform::set_thread_name("vjjjj.collect");
     result_.plan = doc::plan_collect(sources, result_.project_path);
     const doc::CollectPlan& plan = result_.plan;
     files_total_.store(static_cast<int>(plan.copies.size()), std::memory_order_relaxed);

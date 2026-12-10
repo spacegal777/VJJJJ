@@ -35,7 +35,7 @@ public:
 
     void start(const std::string& path, std::uint32_t width, std::uint32_t height, int fps, double engine_time);
     void stop();
-    void capture(ID3D12GraphicsCommandList* cmd, Texture& canvas, double engine_time);
+    void capture(CommandList* cmd, Texture& canvas, double engine_time);
     [[nodiscard]] RecorderStatus status() const;
 
 private:

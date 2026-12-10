@@ -4,7 +4,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <windows.h>
 
 #include <chrono>
 #include <filesystem>
@@ -26,7 +25,7 @@ bool eventually(Pred p) {
 } // namespace
 
 TEST_CASE("Session applies commands, saves and reopens a project", "[app][session]") {
-    const fs::path dir = fs::temp_directory_path() / ("vjjjj_session_" + std::to_string(GetCurrentProcessId()));
+    const fs::path dir = fs::temp_directory_path() / ("vjjjj_session_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(dir);
     const std::string path = (dir / "set.vjjjj").string();
 

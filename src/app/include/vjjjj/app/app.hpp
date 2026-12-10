@@ -143,6 +143,9 @@ public:
     bool show_output = true;                  // draw the program output behind the GUI
 
 private:
+    // Program output to the window (letterboxed) and the projector: present_d3d12.cpp / present_metal.cpp.
+    void present(realtime::FrameContext& ctx, engine::Texture& out);
+
     AppOptions options_;
     graph::NodeRegistry registry_;
     std::vector<std::string> problems_;

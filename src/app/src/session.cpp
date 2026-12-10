@@ -1,9 +1,9 @@
 #include "vjjjj/app/session.hpp"
 
 #include "vjjjj/core/log.hpp"
+#include "vjjjj/core/platform.hpp"
 #include "vjjjj/doc/serialize.hpp"
 
-#include <windows.h>
 
 namespace vjjjj::app {
 
@@ -55,7 +55,7 @@ void Session::wake() {
 }
 
 void Session::thread_main() {
-    SetThreadDescription(GetCurrentThread(), L"vjjjj.control");
+    core::platform::set_thread_name("vjjjj.control");
     while (running_.load(std::memory_order_acquire)) {
         {
             std::unique_lock lock(mutex_);
