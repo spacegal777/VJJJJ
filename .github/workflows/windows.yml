@@ -1,0 +1,66 @@
+# Windows (MSVC) build check for the macOS port branch: shared code must keep building with
+# /W4 /permissive- /WX (MAC_PORT.md rules). Runs the CPU-only tests; GPU tests (rhi, engine) need
+# the D3D12 debug layer and a real GPU and are run on the owner's Windows machine.
+name: windows
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 150
+    env:
+      VCPKG_ROOT: C:\vcpkg-pinned
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-archives
+      VCPKG_DOWNLOADS: C:\vcpkg-downloads
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: vcpkg (pinned to the manifest baseline, 2025.08.27)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE, $env:VCPKG_DOWNLOADS | Out-Null
+          git clone --depth 1 --branch 2025.08.27 https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-archives
+          key: vcpkg-x64-windows-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-x64-windows-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-x64-windows-
+
+      - name: Configure (installs vcpkg dependencies)
+        shell: pwsh
+        run: powershell -File scripts/build.ps1 -ConfigureOnly
+
+      # Saved even when a later step fails, so dependencies are never rebuilt twice.
+      - name: Save vcpkg binary cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: C:\vcpkg-archives
+          key: vcpkg-x64-windows-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+
+      - name: Build (Debug)
+        shell: pwsh
+        run: powershell -File scripts/build.ps1 -NoTest
+
+      - name: CPU tests
+        shell: pwsh
+        run: |
+          $bin = "build/msvc/bin/Debug"
+          $failed = 0
+          foreach ($t in 'core', 'doc', 'graph', 'control', 'app', 'shell', 'media') {
+            & "$bin/vjjjj_${t}_tests.exe"
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error::vjjjj_${t}_tests failed"; $failed = 1 }
+          }
+          exit $failed

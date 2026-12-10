@@ -5,9 +5,11 @@
 #   scripts\build.ps1                    # configure + build Debug + run tests
 #   scripts\build.ps1 -Config release    # RelWithDebInfo
 #   scripts\build.ps1 -NoTest
+#   scripts\build.ps1 -ConfigureOnly   # configure (installs vcpkg dependencies) only
 param(
     [ValidateSet('debug', 'release')] [string] $Config = 'debug',
-    [switch] $NoTest
+    [switch] $NoTest,
+    [switch] $ConfigureOnly
 )
 # Native tools write warnings to stderr; Windows PowerShell 5.1 would turn those into terminating
 # errors under 'Stop'. Failures are detected through $LASTEXITCODE instead.
@@ -40,6 +42,7 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
     & $cmake --preset msvc
     if ($LASTEXITCODE -ne 0) { throw 'configure failed' }
+    if ($ConfigureOnly) { return }
     & $cmake --build --preset $Config
     if ($LASTEXITCODE -ne 0) { throw 'build failed' }
     if (-not $NoTest) {

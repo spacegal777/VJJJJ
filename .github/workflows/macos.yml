@@ -14,7 +14,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 120
+    timeout-minutes: 150
     env:
       VCPKG_ROOT: /Users/runner/vcpkg
       VCPKG_DEFAULT_BINARY_CACHE: /Users/runner/vcpkg-archives
@@ -37,13 +37,24 @@ jobs:
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
       - name: Restore vcpkg binary cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
-          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          path: /Users/runner/vcpkg-archives
           key: vcpkg-arm64-osx-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
           restore-keys: |
             vcpkg-arm64-osx-${{ hashFiles('vcpkg.json') }}-
             vcpkg-arm64-osx-
+
+      - name: Configure (installs vcpkg dependencies)
+        run: scripts/build.sh --configure-only
+
+      # Saved even when a later step fails, so dependencies are never rebuilt twice.
+      - name: Save vcpkg binary cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /Users/runner/vcpkg-archives
+          key: vcpkg-arm64-osx-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
 
       - name: Build and test (Debug)
         run: scripts/build.sh --config debug
@@ -56,5 +67,5 @@ jobs:
           path: |
             build/macos/Testing/Temporary/LastTest.log
             build/macos/vcpkg-manifest-install.log
-            ${{ env.VCPKG_ROOT }}/buildtrees/*/*.log
+            /Users/runner/vcpkg/buildtrees/*/*.log
           if-no-files-found: ignore
